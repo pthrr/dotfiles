@@ -1,15 +1,14 @@
 {
   config,
-  inputs,
+  nixbitsLib,
   pkgs,
   ...
 }:
 
 let
-  nixbitsLib = inputs.nixbits.lib.mkNodeLib pkgs;
-
-  s3Host = "nwv-srv";
-  s3Port = "8333";
+  # The server's nginx serves the S3 gateway by this name only, on port 80.
+  s3Host = "seaweedfs.home.arpa";
+  s3Port = "80";
   socketPath = "%t/sccache/sccache.sock";
 
   # The backend probe both scripts share: a raw TCP connect with a hard
@@ -31,11 +30,22 @@ let
         socket.once("timeout", () => done(false));
         socket.once("error", () => done(false));
       });
+
+    // Remote needs the sccache bucket's keys, named as in the server's
+    // secrets.env and read from ~/.env (the units' EnvironmentFile), and a
+    // reachable gateway. Pick and recheck decide by this one condition, or
+    // the recheck would keep restarting a daemon pick left local.
+    const remoteCredentials = async (): Promise<[string, string] | null> => {
+      const id = process.env.SCCACHE_S3_ACCESS_KEY_ID;
+      const secret = process.env.SCCACHE_S3_SECRET_ACCESS_KEY;
+      if (!id || !secret) return null;
+      return (await tcpOpen("${s3Host}", ${s3Port}, 2000)) ? [id, secret] : null;
+    };
   '';
 
   # The daemon owns the remote-vs-local storage decision: its env is fixed at
   # start, so the mode must be chosen (and re-chosen) outside the daemon.
-  # sccache-pick.service probes nwv-srv and writes a systemd EnvironmentFile
+  # sccache-pick.service probes the S3 gateway and writes a systemd EnvironmentFile
   # plus a mode marker that the recheck timer compares against. It must run
   # as its own unit ordered Before the daemon: EnvironmentFile is read at
   # daemon start, before any ExecStartPre of that unit could write it.
@@ -47,16 +57,20 @@ let
     + ''
       main(async () => {
         const runtime = requireEnv("RUNTIME_DIRECTORY");
-        if (await tcpOpen("${s3Host}", ${s3Port}, 2000)) {
-          writeFileAtomic(runtime + "/env", [
-            "SCCACHE_BUCKET=sccache",
-            "SCCACHE_ENDPOINT=http://${s3Host}:${s3Port}",
-            "SCCACHE_S3_USE_SSL=false",
-            "SCCACHE_REGION=us-east-1",
-            "AWS_ACCESS_KEY_ID=sccache",
-            "AWS_SECRET_ACCESS_KEY=sccache",
-            "SCCACHE_IDLE_TIMEOUT=0",
-          ].join("\n") + "\n");
+        const credentials = await remoteCredentials();
+        if (credentials !== null) {
+          // writeFileAtomic writes 0600: the file holds the bucket's keys.
+          writeFileAtomic(runtime + "/env", environmentFile({
+            SCCACHE_BUCKET: "sccache",
+            // Without the default port: requests are signed for the name
+            // alone, which is what nginx passes on.
+            SCCACHE_ENDPOINT: "http://${s3Host}",
+            SCCACHE_S3_USE_SSL: "false",
+            SCCACHE_REGION: "us-east-1",
+            AWS_ACCESS_KEY_ID: credentials[0],
+            AWS_SECRET_ACCESS_KEY: credentials[1],
+            SCCACHE_IDLE_TIMEOUT: "0",
+          }));
           writeFileAtomic(runtime + "/mode", "remote\n");
         } else {
           writeFileAtomic(runtime + "/env", [
@@ -80,7 +94,7 @@ let
         const { existsSync, readFileSync } = require("node:fs");
         const modeFile = requireEnv("XDG_RUNTIME_DIR") + "/sccache/mode";
         if (!existsSync(modeFile)) return;
-        const mode = (await tcpOpen("${s3Host}", ${s3Port}, 2000)) ? "remote" : "local";
+        const mode = (await remoteCredentials()) !== null ? "remote" : "local";
         if (mode !== readFileSync(modeFile, "utf8").trim()) {
           run("systemctl", "--user", "restart", "sccache-daemon.service");
         }
@@ -93,9 +107,14 @@ in
     Unit.Description = "Probe sccache backend reachability and write its env file";
     Service = {
       Type = "oneshot";
-      # Shared with sccache-daemon, which also declares it: the dir stays
-      # alive as long as either unit references it.
+      # Shared with sccache-daemon, which also declares it. systemd deletes a
+      # unit's RuntimeDirectory when the unit stops, and this oneshot stops
+      # right after writing env and mode, before the daemon reads them, so
+      # its exit must leave the directory in place.
       RuntimeDirectory = "sccache";
+      RuntimeDirectoryPreserve = "yes";
+      # The bucket's keys (remoteCredentials); without them the mode is local.
+      EnvironmentFile = "-%h/.env";
       ExecStart = "${pickMode}";
     };
   };
@@ -133,6 +152,8 @@ in
     Unit.Description = "Restart sccache-daemon if backend reachability changed";
     Service = {
       Type = "oneshot";
+      # The same keys as sccache-pick, for the same decision.
+      EnvironmentFile = "-%h/.env";
       ExecStart = "${recheck}";
     };
   };

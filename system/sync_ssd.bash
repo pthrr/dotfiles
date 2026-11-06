@@ -1,7 +1,10 @@
 #!/bin/bash
 set -euo pipefail
 
-[[ $EUID -ne 0 ]] && { echo "Must be run as root." >&2; exit 1; }
+[[ $EUID -ne 0 ]] && {
+    echo "Must be run as root." >&2
+    exit 1
+}
 
 TARGET_BOOT_UUID="efe613c4-e1ec-4232-a133-43da78129420"
 TARGET_EFI_UUID="2FA9-E66A"
@@ -21,15 +24,21 @@ TARGET_BOOT=$(get_mount_point "$TARGET_BOOT_UUID") || exit 1
 TARGET_EFI=$(get_mount_point "$TARGET_EFI_UUID") || exit 1
 TARGET_ROOT=$(get_mount_point "$TARGET_BTRFS_UUID") || exit 1
 
-mountpoint -q /boot || { echo "/boot is not mounted." >&2; exit 1; }
-mountpoint -q /boot/efi || { echo "/boot/efi is not mounted." >&2; exit 1; }
+mountpoint -q /boot || {
+    echo "/boot is not mounted." >&2
+    exit 1
+}
+mountpoint -q /boot/efi || {
+    echo "/boot/efi is not mounted." >&2
+    exit 1
+}
 
 # Guard against syncing to the currently booted partitions
 SOURCE_ROOT_UUID=$(findmnt -rn -o UUID -T /)
 SOURCE_BOOT_UUID=$(findmnt -rn -o UUID -T /boot)
 SOURCE_EFI_UUID=$(findmnt -rn -o UUID -T /boot/efi)
 for pair in "$TARGET_BTRFS_UUID:$SOURCE_ROOT_UUID:/" "$TARGET_BOOT_UUID:$SOURCE_BOOT_UUID:/boot" "$TARGET_EFI_UUID:$SOURCE_EFI_UUID:/boot/efi"; do
-    IFS=: read -r target source label <<< "$pair"
+    IFS=: read -r target source label <<<"$pair"
     if [[ "$target" == "$source" ]]; then
         echo "Refusing to sync: target UUID $target matches currently mounted $label." >&2
         exit 1
@@ -53,7 +62,10 @@ if mountpoint -q "$USER_HOME/Drive" 2>/dev/null; then
 fi
 
 run_rsync() {
-    rsync "$@" || { rc=$?; if [[ $rc -eq 24 ]]; then echo "Warning: some files vanished during transfer." >&2; else exit $rc; fi; }
+    rsync "$@" || {
+        rc=$?
+        if [[ $rc -eq 24 ]]; then echo "Warning: some files vanished during transfer." >&2; else exit $rc; fi
+    }
 }
 
 sync_all() {

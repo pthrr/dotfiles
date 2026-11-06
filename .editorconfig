@@ -1,0 +1,7 @@
+root = true
+
+# shfmt takes its style from here, in Neovim and in `task pre` alike.
+[{*.sh,*.bash,.bashrc,.bash_profile}]
+indent_style = space
+indent_size = 4
+switch_case_indent = true

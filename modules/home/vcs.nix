@@ -192,6 +192,8 @@
         autocrlf = false;
         excludesfile = "~/.config/git/.gitignore_global";
         attributesfile = "~/.config/git/.gitattributes_global";
+        # Fedora's ssh: Nix's upstream ssh rejects Fedora's crypto-policy include.
+        sshCommand = "/usr/bin/ssh";
       };
 
       branch = {
@@ -222,6 +224,10 @@
       credential = {
         helper = "cache --timeout=3600";
       };
+
+      # Fetch GitHub over HTTPS (submodule URLs, which CI clones anonymously)
+      # and push over SSH.
+      url."git@github.com:".pushInsteadOf = "https://github.com/";
 
       gpg = {
         program = "gpg2";

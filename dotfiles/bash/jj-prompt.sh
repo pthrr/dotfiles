@@ -11,17 +11,18 @@
 #    3) Call __jj_ps1 as command-substitution in your PS1/PROMPT_COMMAND
 
 # Main prompt function for jj
-__jj_ps1 ()
-{
+__jj_ps1() {
     # preserve exit status
     local exit=$?
     local printf_format=' (%s)'
 
     case "$#" in
-        0|1)    printf_format="${1:-$printf_format}"
-        ;;
-        *)      return $exit
-        ;;
+        0 | 1)
+            printf_format="${1:-$printf_format}"
+            ;;
+        *)
+            return $exit
+            ;;
     esac
 
     # Check if we're in a jj repository
@@ -38,4 +39,3 @@ __jj_ps1 ()
     printf -- "$printf_format" "$b"
     return $exit
 }
-

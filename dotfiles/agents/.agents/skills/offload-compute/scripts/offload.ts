@@ -1,22 +1,13 @@
 /** The command line of the offload-compute skill; see SKILL.md next to it. */
 import { parseArgs } from "node:util";
-import {
-    fetchOutputs,
-    follow,
-    jobSummary,
-    runSummary,
-    Server,
-    submit,
-    wait,
-    waitForJob,
-} from "./tinyci.ts";
+import { fetchOutputs, follow, jobSummary, runSummary, Server, submit, wait, waitForJob } from "./tinyci.ts";
 
 const usage = `usage: offload.ts <command> ...
   submit <jobs.json> [--label text]     check the run, upload the inputs, start it
   wait <run> [job]                      until the run or one job finished; print a summary; exit 1 unless all succeeded
   follow <run> <job>                    compact state/log stream until it ends; exit 1 unless it succeeded
   fetch <run> <job> <dest> [path ...]   write the job's outputs, or only these paths, into a new directory
-The server is $TINYCI_URL, http://nullwave.de:8020 by default.`;
+The server is $TINYCI_URL, http://tinyci.home.arpa by default.`;
 
 class UsageError extends Error {}
 
@@ -43,7 +34,7 @@ function parseCommandLine(argv: string[]) {
 async function main(argv: string[]): Promise<number> {
     const { values, positionals } = parseCommandLine(argv);
     const [command, ...rest] = positionals;
-    const server = new Server(process.env.TINYCI_URL ?? "http://nullwave.de:8020");
+    const server = new Server(process.env.TINYCI_URL ?? "http://tinyci.home.arpa");
     const print = (value: unknown) => console.log(JSON.stringify(value, null, 2));
 
     switch (command) {
