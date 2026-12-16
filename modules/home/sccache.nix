@@ -31,16 +31,11 @@ let
         socket.once("error", () => done(false));
       });
 
-    // Remote needs the sccache bucket's keys, named as in the server's
-    // secrets.env and read from ~/.env (the units' EnvironmentFile), and a
-    // reachable gateway. Pick and recheck decide by this one condition, or
-    // the recheck would keep restarting a daemon pick left local.
-    const remoteCredentials = async (): Promise<[string, string] | null> => {
-      const id = process.env.SCCACHE_S3_ACCESS_KEY_ID;
-      const secret = process.env.SCCACHE_S3_SECRET_ACCESS_KEY;
-      if (!id || !secret) return null;
-      return (await tcpOpen("${s3Host}", ${s3Port}, 2000)) ? [id, secret] : null;
-    };
+    // Remote needs only a reachable gateway: the sccache bucket takes unsigned
+    // requests from the networks nginx admits. Pick and recheck decide by
+    // this one condition, or the recheck would keep restarting a daemon pick
+    // left local.
+    const remoteReachable = (): Promise<boolean> => tcpOpen("${s3Host}", ${s3Port}, 2000);
   '';
 
   # The daemon owns the remote-vs-local storage decision: its env is fixed at
@@ -57,18 +52,14 @@ let
     + ''
       main(async () => {
         const runtime = requireEnv("RUNTIME_DIRECTORY");
-        const credentials = await remoteCredentials();
-        if (credentials !== null) {
-          // writeFileAtomic writes 0600: the file holds the bucket's keys.
+        if (await remoteReachable()) {
           writeFileAtomic(runtime + "/env", environmentFile({
             SCCACHE_BUCKET: "sccache",
-            // Without the default port: requests are signed for the name
-            // alone, which is what nginx passes on.
             SCCACHE_ENDPOINT: "http://${s3Host}",
             SCCACHE_S3_USE_SSL: "false",
             SCCACHE_REGION: "us-east-1",
-            AWS_ACCESS_KEY_ID: credentials[0],
-            AWS_SECRET_ACCESS_KEY: credentials[1],
+            // Unsigned requests: the bucket needs no keys.
+            SCCACHE_S3_NO_CREDENTIALS: "true",
             SCCACHE_IDLE_TIMEOUT: "0",
           }));
           writeFileAtomic(runtime + "/mode", "remote\n");
@@ -94,7 +85,7 @@ let
         const { existsSync, readFileSync } = require("node:fs");
         const modeFile = requireEnv("XDG_RUNTIME_DIR") + "/sccache/mode";
         if (!existsSync(modeFile)) return;
-        const mode = (await remoteCredentials()) !== null ? "remote" : "local";
+        const mode = (await remoteReachable()) ? "remote" : "local";
         if (mode !== readFileSync(modeFile, "utf8").trim()) {
           run("systemctl", "--user", "restart", "sccache-daemon.service");
         }
@@ -113,8 +104,6 @@ in
       # its exit must leave the directory in place.
       RuntimeDirectory = "sccache";
       RuntimeDirectoryPreserve = "yes";
-      # The bucket's keys (remoteCredentials); without them the mode is local.
-      EnvironmentFile = "-%h/.env";
       ExecStart = "${pickMode}";
     };
   };
@@ -152,8 +141,6 @@ in
     Unit.Description = "Restart sccache-daemon if backend reachability changed";
     Service = {
       Type = "oneshot";
-      # The same keys as sccache-pick, for the same decision.
-      EnvironmentFile = "-%h/.env";
       ExecStart = "${recheck}";
     };
   };

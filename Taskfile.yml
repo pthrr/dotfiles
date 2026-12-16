@@ -18,12 +18,12 @@ tasks:
       - find . -maxdepth 1 -type f -name '*.sh' -exec bash -n {} +
       - find system dotfiles -type f -name '*.sh' -exec bash -n {} +
       - find system dotfiles -type f -name '*bash*' -exec bash -n {} +
-      - find dotfiles/misc/bin -type f -exec bash -n {} +
+      - find dotfiles/misc/bin -type f ! -name '*.mts' -exec bash -n {} +
       - find system dotfiles -type f -name '*.sh' ! -path dotfiles/bash/z.sh ! -path dotfiles/bash/git-prompt.sh -exec shellcheck --severity=warning {} +
       - find system dotfiles -type f -name '*bash*' -exec shellcheck --severity=warning {} +
-      - find dotfiles/misc/bin -type f -exec shellcheck --severity=warning {} +
+      - find dotfiles/misc/bin -type f ! -name '*.mts' -exec shellcheck --severity=warning {} +
       - nix-instantiate --parse modules/home/*.nix >/dev/null
-      - find dotfiles -type f -name '*.ts' -exec biome lint --error-on-warnings --config-path dotfiles/lang {} +
+      - find dotfiles -type f \( -name '*.ts' -o -name '*.mts' \) -exec biome lint --error-on-warnings --config-path dotfiles/lang {} +
 
   home:
     desc: Apply the home-manager configuration
@@ -74,7 +74,7 @@ tasks:
       # files that never went through it, such as an agent's edits.
       - nix fmt -- --check
       # dotfiles/lang/biome.json is the source of ~/.config/biome/biome.json.
-      - find dotfiles -type f -name '*.ts' -exec biome format --config-path dotfiles/lang {} +
+      - find dotfiles -type f \( -name '*.ts' -o -name '*.mts' \) -exec biome format --config-path dotfiles/lang {} +
       # Neovim formats JSON and YAML with Biome too. Biome runs from its config's directory:
       # run from anywhere else, it refuses a file next to that config.
       - git ls-files -z '*.json' '*.jsonc' '*.yaml' '*.yml' | sed -z "s|^|$PWD/|" | (cd dotfiles/lang && xargs -0 biome format --config-path .)

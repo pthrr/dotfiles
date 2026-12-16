@@ -154,7 +154,6 @@ in
       [
         nixd
         nixfmt
-        nh
       ]
     ++
 

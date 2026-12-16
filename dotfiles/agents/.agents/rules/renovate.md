@@ -5,8 +5,9 @@ commands: "renovate renovate-config-validator"
 
 # Renovate
 
-Renovate opens as few merge requests as it can: one with every update, and one for lockfile maintenance, which Renovate
-never groups with other updates.
+Renovate opens as few merge requests as it can: one with every minor and patch update, and one for lockfile maintenance,
+which Renovate never groups with other updates. Majors come through the project's `task update` (taskfile.md), run where
+their API breaks get fixed.
 
 ```json
 {
@@ -16,14 +17,14 @@ never groups with other updates.
   "minimumReleaseAgeBehaviour": "timestamp-optional",
   "lockFileMaintenance": { "enabled": true },
   "nix": { "enabled": true },
-  "packageRules": [{ "matchPackageNames": ["@types/node"], "matchUpdateTypes": ["major"], "enabled": false }]
+  "packageRules": [{ "matchUpdateTypes": ["major"], "enabled": false }]
 }
 ```
 
 - `config:recommended` is Renovate's baseline: the dependency dashboard, workarounds for known registry quirks,
   replacements for deprecated packages, and skipping test fixtures. `group:all` comes after it, so its one group
   overrides the baseline's groups.
-- `group:all` puts every update of every layer, majors included, into one merge request.
+- `group:all` puts every update of every layer into one merge request.
 - `minimumReleaseAge` holds back what Renovate proposes until it is 7 days old; the default
   `internalChecksFilter: "strict"` then proposes the newest release that is.
 - `minimumReleaseAgeBehaviour: "timestamp-optional"` lets through updates without a release timestamp, which includes
@@ -32,5 +33,5 @@ never groups with other updates.
 - `lockFileMaintenance` is off by default. It regenerates every lockfile, transitive dependencies and `flake.lock`
   included, in a merge request of its own.
 - The `nix` manager is in beta and off by default; without it no flake input moves.
-- `packageRules` keeps `@types/node` on the Node major the flake provides, so a TypeScript project needs no second copy
-  of the number; other projects leave the entry out.
+- `packageRules` turns majors off: in the one grouped merge request a major's API break would hold back every other
+  update and cannot be fixed there. It also keeps `@types/node` on the Node major the flake provides.

@@ -371,7 +371,9 @@ alias mkbackup='sudo "$HOME/.dotfiles/system/sync_ssd.bash"'
 alias mkrestart='killall kded6 2>/dev/null; systemctl --user restart sway-session.target'
 
 mksomespace() {
-    nh clean user --keep-since 30d --no-gc
+    # Roots whose links live under /tmp (home-manager builds inside nix develop)
+    # would keep generations that the next line deletes from the profile.
+    find /nix/var/nix/gcroots/auto -type l -lname '/tmp/*' -delete
     nix-collect-garbage -d
     sudo dnf clean all
     flatpak uninstall --unused -y

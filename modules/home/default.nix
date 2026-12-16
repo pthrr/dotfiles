@@ -24,6 +24,7 @@ in
     ./battery.nix
     ./waybar.nix
     ./sccache.nix
+    ./attic.nix
     ./activation.nix
     ./flatpak.nix
   ];

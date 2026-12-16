@@ -6,7 +6,7 @@ description: Keep data across sessions and machines in tinystore, the LAN store 
 # Store data in tinystore
 
 tinystore runs on the LAN at `$TINYSTORE_URL`, `http://tinystore.home.arpa` by default (reachable from the
-home networks and the VPN). It keeps three kinds of data, each under a **namespace** you choose:
+home networks, the VPN and networked CI jobs). It keeps three kinds of data, each under a **namespace** you choose:
 
 - **Documents**: any JSON value under a key, with tags; found again by key, tag or words (full text).
 - **Files**: any bytes under a path, up to 1 GiB each.

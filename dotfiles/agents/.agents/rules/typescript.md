@@ -51,13 +51,16 @@ own TypeScript, is the type check, and `tsconfig.json` enforces what tsx needs:
   resolution, transitive dependencies included, and fails rather than take a younger version.
 - Node comes from the flake as `pkgs.nodejs-slim_<major>`, where `<major>` is the major of nixpkgs' `nodejs-slim_latest`
   when the project starts, its newest stable Node; a higher `nodejs-slim_<n>` can be a pre-release. `@types/node` is
-  installed as `@types/node@<major>`, so the types match the runtime. `task update`, and an update bot's config, keep
-  `@types/node` within that major; moving to a new major changes both together.
-- TypeScript runs with tsx: `pnpm exec tsx <file>.ts`, tests with `pnpm exec tsx --test`. Never ts-node, bun or deno.
-  tsx runs the code, so it is a dependency (`pnpm add tsx`); `typescript` and `@types/node` only check it, so they
-  are dev dependencies (`pnpm add -D`).
-- A `.ts` script outside a pnpm project (no `package.json`) runs with `node` directly, which only strips types, so it
-  keeps to erasable syntax: no `enum`, `namespace` or parameter properties.
+  installed as `@types/node@<major>`, so the types match the runtime. `task update` runs
+  `pnpm update --latest '!@types/node'`: every other dependency moves to its newest release, majors included, and
+  `@types/node` stays within that major. An update bot proposes no majors. Moving to a new major changes both together.
+- A project runs TypeScript with tsx: `pnpm exec tsx <file>.ts`, tests with `pnpm exec tsx --test`. Never ts-node, bun
+  or deno. tsx runs the code, so it is a dependency (`pnpm add tsx`); `typescript` and `@types/node` only check it, so
+  they are dev dependencies (`pnpm add -D`).
+- Scripts run with `node` directly, for simplicity: a repository's helper scripts that its tasks run by path
+  (`scripts/`, even with a lockfile that only pins the type check), and one-off `.ts` files without a lockfile. Node
+  only strips types, so they keep to erasable syntax: no `enum`, `namespace` or parameter properties. A script whose
+  nearest `package.json` does not say `"type": "module"` is named `.mts`, so Node loads it as an ES module either way.
 - Tests use `node:test` and `node:assert/strict`.
 - Biome formats TypeScript, JavaScript, JSON and YAML with the repository's `biome.json`, in the standard style: 4
   spaces for code and 2 for JSON and YAML, 120 columns, double quotes, semicolons, trailing commas `all`. prettier

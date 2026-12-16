@@ -223,11 +223,19 @@
 
       credential = {
         helper = "cache --timeout=3600";
+        # The home GitLab's access token outlives the cache: keep it in the keyring.
+        "http://gitlab.home.arpa".helper = "libsecret";
       };
 
       # Fetch GitHub over HTTPS (submodule URLs, which CI clones anonymously)
       # and push over SSH.
       url."git@github.com:".pushInsteadOf = "https://github.com/";
+      # The home GitLab is a LAN web service, reached at home or over the VPN;
+      # remotes that still name its former public address go there.
+      url."http://gitlab.home.arpa/".insteadOf = [
+        "https://gitlab.nullwave.de/"
+        "ssh://gitlab.nullwave.de/"
+      ];
 
       gpg = {
         program = "gpg2";

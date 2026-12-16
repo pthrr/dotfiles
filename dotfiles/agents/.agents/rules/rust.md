@@ -18,5 +18,5 @@ commands: "cargo"
   `Cargo.lock` already has them, and never falls back to a younger one.
 - `cargo upgrade` (cargo-edit) ignores the cool-off: it reads the registry index
   itself and writes the newest version into `Cargo.toml`. So `update` runs only
-  `cargo update`, and a major bump comes through Renovate, which applies the age
-  itself, or through a deliberate edit of `Cargo.toml`.
+  `cargo update`, and a major bump is a deliberate edit of `Cargo.toml`; an
+  update bot proposes no majors.

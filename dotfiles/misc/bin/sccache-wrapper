@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-S3_HOST="${SCCACHE_S3_HOST:-nwv-srv}"
-S3_PORT="${SCCACHE_S3_PORT:-8333}"
+# The server's nginx serves the S3 gateway by this name only, on port 80; the
+# sccache bucket takes unsigned requests.
+S3_HOST="${SCCACHE_S3_HOST:-seaweedfs.home.arpa}"
+S3_PORT="${SCCACHE_S3_PORT:-80}"
 
 # Find the sccache binary even where PATH is minimal (nix build sandboxes
 # only carry stdenv tools).
@@ -34,7 +36,7 @@ sccache_bin="$(find_sccache)" || {
 }
 
 # The dedicated sccache-daemon user service owns the remote-vs-local storage
-# decision (it probes nwv-srv at start and a timer restarts it when
+# decision (it probes the S3 gateway at start and a timer restarts it when
 # reachability flips). Any client that can see its socket rides it, which is
 # what makes remote caching work from inside sandboxes: nix build sandboxes
 # have no network at all and claude/opencode sandboxes only pass unix
@@ -61,7 +63,8 @@ if [[ -n $uds ]]; then
     # instead of inheriting unreachable remote settings.
     exec env -u SCCACHE_DIR -u SCCACHE_CACHE_SIZE -u SCCACHE_NO_DAEMON \
         -u SCCACHE_BUCKET -u SCCACHE_ENDPOINT -u SCCACHE_REGION \
-        -u SCCACHE_S3_USE_SSL -u AWS_ACCESS_KEY_ID -u AWS_SECRET_ACCESS_KEY \
+        -u SCCACHE_S3_USE_SSL -u SCCACHE_S3_NO_CREDENTIALS \
+        -u AWS_ACCESS_KEY_ID -u AWS_SECRET_ACCESS_KEY \
         SCCACHE_SERVER_UDS="$uds" \
         "$sccache_bin" "$@"
 fi
@@ -97,8 +100,7 @@ if [[ $sandboxed == 1 ]]; then
             "SCCACHE_ENDPOINT=http://${S3_HOST}:${S3_PORT}" \
             SCCACHE_S3_USE_SSL=false \
             SCCACHE_REGION=us-east-1 \
-            AWS_ACCESS_KEY_ID=sccache \
-            AWS_SECRET_ACCESS_KEY=sccache \
+            SCCACHE_S3_NO_CREDENTIALS=true \
             "$sccache_bin" "$@"
     fi
     echo "sccache: sandboxed without daemon or network, using isolated local cache" >&2
@@ -120,7 +122,8 @@ if [[ $sandboxed == 1 ]]; then
         exit 1
     fi
     exec env -u SCCACHE_BUCKET -u SCCACHE_ENDPOINT -u SCCACHE_REGION \
-        -u SCCACHE_S3_USE_SSL -u AWS_ACCESS_KEY_ID -u AWS_SECRET_ACCESS_KEY \
+        -u SCCACHE_S3_USE_SSL -u SCCACHE_S3_NO_CREDENTIALS \
+        -u AWS_ACCESS_KEY_ID -u AWS_SECRET_ACCESS_KEY \
         "SCCACHE_DIR=$cache_dir" SCCACHE_CACHE_SIZE=5G SCCACHE_NO_DAEMON=1 \
         "$sccache_bin" "$@"
 fi
@@ -135,8 +138,7 @@ if probe_remote; then
         "SCCACHE_ENDPOINT=http://${S3_HOST}:${S3_PORT}"
         SCCACHE_S3_USE_SSL=false
         SCCACHE_REGION=us-east-1
-        AWS_ACCESS_KEY_ID=sccache
-        AWS_SECRET_ACCESS_KEY=sccache
+        SCCACHE_S3_NO_CREDENTIALS=true
     )
 else
     echo "sccache: Using local (~/.cache/sccache)" >&2
@@ -147,6 +149,7 @@ else
         -u SCCACHE_ENDPOINT
         -u SCCACHE_REGION
         -u SCCACHE_S3_USE_SSL
+        -u SCCACHE_S3_NO_CREDENTIALS
         -u AWS_ACCESS_KEY_ID
         -u AWS_SECRET_ACCESS_KEY
         "SCCACHE_DIR=$cache_dir"

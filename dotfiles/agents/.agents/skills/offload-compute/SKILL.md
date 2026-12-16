@@ -20,8 +20,10 @@ controls.
   inputs (files from here) and declared outputs (paths under `/work`). The
   script runs as one `/bin/sh -eu` program in `/work`, as the image's user,
   with no capabilities. Everything outside `/work` is lost when the job ends.
-- Jobs are offline. `network: true` gives public internet access, but never
-  the LAN, the server or the cluster.
+- Jobs are offline. `network: true` gives public internet access and the
+  server's LAN web services by name on port 80 (the caches `attic.home.arpa`
+  and `seaweedfs.home.arpa`, `tinystore.home.arpa`, `gitlab.home.arpa`), but
+  nothing else on the LAN, the server or the cluster.
 - The job is the unit of caching, stopping and resuming:
   - `cache` (default `true`): a successful job's outputs are reused by an
     identical job, which then does not run. Identity covers the canonical
@@ -70,7 +72,7 @@ under `/work`.
 | `inputs` | required | literal relative paths uploaded into `/work`, or stored outputs (`run:<run>/<job>`, `tree:<digest>`) |
 | `outputs` | required | paths under `/work` kept when the job ends; they must exist on success |
 | `needs` | `[]` | jobs whose outputs this one receives; they must all succeed |
-| `network` | `false` | public internet access; never the LAN |
+| `network` | `false` | public internet access and the server's LAN web services on port 80; nothing else on the LAN |
 | `cache` | `true` | reuse a success of an identical job; see "The model" |
 | `resume` | `false` | start from the latest outputs of this key when it executes |
 | `timeout` | `7200` | whole seconds until the job is stopped; at least 1 |
@@ -165,6 +167,17 @@ Rules:
 - NixOS VM tests run there without `/dev/kvm`, so QEMU falls back to TCG;
   the image avoids virtiofsd's root-only setup. Keep the job's dropped
   capabilities, seccomp and network restrictions.
+- With `network: true`, a Nix job pulls from the server's cache with
+  `--option extra-substituters http://attic.home.arpa/lan --option
+  extra-trusted-public-keys lan:594397n1RRRwxHCRiG3FeCHEwKQmsTOjpM/cvt6hzFM=`
+  and pushes what it built, without a token:
+  `nix run nixpkgs#attic-client -- login lan http://attic.home.arpa`, then
+  `nix run nixpkgs#attic-client -- push lan:lan <paths>`.
+- A networked Rust job shares the machines' compiler cache through sccache
+  with `RUSTC_WRAPPER=sccache`, `SCCACHE_BUCKET=sccache`,
+  `SCCACHE_ENDPOINT=http://seaweedfs.home.arpa`, `SCCACHE_REGION=us-east-1`,
+  `SCCACHE_S3_USE_SSL=false` and `SCCACHE_S3_NO_CREDENTIALS=true`: the bucket
+  takes unsigned requests.
 
 ## Packaging inputs
 
