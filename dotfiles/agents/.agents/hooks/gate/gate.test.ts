@@ -595,6 +595,31 @@ test("sed rejects trailing write options and operands that can expand into optio
     }
 });
 
+test("the read-ci GitLab client runs without consent, every other node invocation needs it", () => {
+    const client = "/.agents/skills/read-ci/scripts/gitlab.ts";
+
+    for (const command of [
+        `node --experimental-strip-types ~${client} pipelines tinywdf/tinywdf --limit 5`,
+        `node --experimental-strip-types ${homedir()}${client} jobs tinywdf/tinywdf 42`,
+        `node --experimental-strip-types ~${client} log tinywdf/tinywdf 7 | tail -n 200`,
+        `node --experimental-strip-types ~${client} log tinywdf/tinywdf 7 | grep -n error`,
+    ]) {
+        assert.equal(shellEffect(command, "/tmp").readonly, true, command);
+    }
+
+    for (const command of [
+        "node --experimental-strip-types ~/.agents/skills/store-data/scripts/tinystore.ts drop data",
+        `node --experimental-strip-types ~/elsewhere${client} pipelines a/b`,
+        `node --import ./hook.mjs --experimental-strip-types ~${client} pipelines a/b`,
+        `node --experimental-strip-types --import ./hook.mjs ~${client} pipelines a/b`,
+        `node ~${client} pipelines a/b`,
+        "node -e 'console.log(1)'",
+        `node --experimental-strip-types ~${client} log a/b 7 > log.txt`,
+    ]) {
+        assert.equal(shellEffect(command, "/tmp").readonly, false, command);
+    }
+});
+
 function harness(client: string, turns: boolean) {
     // Protected project checks must run outside the exempt /tmp and ~/tmp trees.
     const root = mkdtempSync("/var/tmp/agent-hooks-test-");

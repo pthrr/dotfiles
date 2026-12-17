@@ -54,6 +54,7 @@ tasks:
         dotfiles/agents/.agents/skills/offload-compute/scripts/tinyci.test.ts
         dotfiles/agents/.agents/skills/offload-compute/scripts/pack.test.ts
         dotfiles/agents/.agents/skills/store-data/scripts/tinystore.test.ts
+        dotfiles/agents/.agents/skills/read-ci/scripts/gitlab.test.ts
 
   test:ci:
     desc: Run the approval gate's consent scenarios and the OpenCode plugin suite

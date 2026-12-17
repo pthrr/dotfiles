@@ -77,6 +77,9 @@ export function shellCommands(command: string): string[][] | null {
     return commands;
 }
 
+/** The read-ci skill's GitLab client, below the home directory. */
+const gitlabClient = "/.agents/skills/read-ci/scripts/gitlab.ts";
+
 function readonlyCommand([name, ...args]: string[]): boolean {
     if (name === "printf" && args[0] === "-v") {
         return false;
@@ -143,6 +146,18 @@ function readonlyCommand([name, ...args]: string[]): boolean {
         }
         return true;
     }
+
+    // The read-ci skill's GitLab client only sends GETs, with a read_api token
+    // GitLab refuses every write; it prints to stdout. No other node flag may
+    // come first (--import, --require load code), and everything after the
+    // script is the script's own argument.
+    if (name === "node") {
+        return (
+            args[0] === "--experimental-strip-types" &&
+            (args[1] === `~${gitlabClient}` || args[1] === `${homedir()}${gitlabClient}`)
+        );
+    }
+
     if (name === "command") return ["-v", "-V"].includes(args[0]);
     if (name === "git") {
         while (["-C", "--no-optional-locks", "--no-pager"].includes(args[0])) {
