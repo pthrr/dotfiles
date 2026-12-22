@@ -65,8 +65,8 @@ Inside a picker: type to filter, `Ctrl n` / `Ctrl p` move, `Enter` opens, `Ctrl 
 | `Ctrl n` `Ctrl p` / `Ctrl y` / `Ctrl e` | Move in the menu / accept / cancel                        |
 | `Alt o`                                 | C and C++: switch between source and header               |
 
-Rust only: `,cl` / `,cd` / `,cb` hide or show line / doc / block comments, `,cc` all of them; `h` / `l` close / open a
-fold, or move when there is none.
+Comments start hidden in every language whose tree-sitter grammar has comment nodes: `,cc` shows or hides them; `h` /
+`l` close / open a fold, or move when there is none.
 
 ## Git with Neogit
 

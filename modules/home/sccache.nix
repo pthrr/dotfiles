@@ -8,7 +8,7 @@
 let
   # The server's nginx serves the S3 gateway by this name only, on port 80.
   s3Host = "seaweedfs.home.arpa";
-  s3Port = "80";
+  s3Port = 80;
   socketPath = "%t/sccache/sccache.sock";
 
   # The backend probe both scripts share: a raw TCP connect with a hard
@@ -35,7 +35,7 @@ let
     // requests from the networks nginx admits. Pick and recheck decide by
     // this one condition, or the recheck would keep restarting a daemon pick
     // left local.
-    const remoteReachable = (): Promise<boolean> => tcpOpen("${s3Host}", ${s3Port}, 2000);
+    const remoteReachable = (): Promise<boolean> => tcpOpen(${builtins.toJSON s3Host}, ${builtins.toJSON s3Port}, 2000);
   '';
 
   # The daemon owns the remote-vs-local storage decision: its env is fixed at
@@ -55,7 +55,7 @@ let
         if (await remoteReachable()) {
           writeFileAtomic(runtime + "/env", environmentFile({
             SCCACHE_BUCKET: "sccache",
-            SCCACHE_ENDPOINT: "http://${s3Host}",
+            SCCACHE_ENDPOINT: ${builtins.toJSON "http://${s3Host}"},
             SCCACHE_S3_USE_SSL: "false",
             SCCACHE_REGION: "us-east-1",
             // Unsigned requests: the bucket needs no keys.
@@ -64,11 +64,11 @@ let
           }));
           writeFileAtomic(runtime + "/mode", "remote\n");
         } else {
-          writeFileAtomic(runtime + "/env", [
-            "SCCACHE_DIR=${config.home.homeDirectory}/.cache/sccache",
-            "SCCACHE_CACHE_SIZE=5G",
-            "SCCACHE_IDLE_TIMEOUT=0",
-          ].join("\n") + "\n");
+          writeFileAtomic(runtime + "/env", environmentFile({
+            SCCACHE_DIR: ${builtins.toJSON "${config.home.homeDirectory}/.cache/sccache"},
+            SCCACHE_CACHE_SIZE: "5G",
+            SCCACHE_IDLE_TIMEOUT: "0",
+          }));
           writeFileAtomic(runtime + "/mode", "local\n");
         }
       });

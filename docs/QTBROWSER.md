@@ -1,7 +1,7 @@
 # qutebrowser
 
-qutebrowser 3.7.0 runs with its default keys. Like Vim, keys act in normal mode; typing goes into a page in insert mode
-(`i`, or clicking a field), and `Esc` returns to normal mode.
+qutebrowser runs with its default keys. Like Vim, keys act in normal mode; typing goes into a page in insert mode (`i`,
+or clicking a field), and `Esc` returns to normal mode.
 
 ## Open
 

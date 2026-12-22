@@ -17,13 +17,12 @@ when:
   (sccache, the Nix store and its substituters, pnpm's store), mirrors of hash-checked downloads and the number of
   parallel jobs are fine.
 - Every dependency is pinned in a committed lockfile, in the lowest layer that can hold it. The nix flake (`flake.lock`)
-  provides only what the language's dependency manager cannot: the compiler or runtime, the dependency manager itself
-  and `task`. The dependency manager (pnpm, cargo) pins the rest, including the formatters and linters it can install,
-  so Neovim and the checks run the same project-local tool.
+  provides only what no dependency manager of the project can pin: the compiler or runtime, the dependency manager
+  itself, `task`, and tools such as watchexec and cargo-edit. The dependency manager (pnpm, cargo) pins the rest,
+  including the formatters and linters it can install, so Neovim and the checks run the same project-local tool.
 - A new project or dependency starts at the newest stable release that is at least 7 days old. Every tool that can
   enforce this cool-off is set to (pnpm, Cargo, Renovate); flake inputs have no such check. After that, versions move
-  only through `task update` or an update bot such as Renovate that opens as few changes as it can: one with every
-  update of every layer, and one for its lockfile maintenance.
+  only through `task update` or an update bot, as the Taskfile and Renovate rules describe.
 
 ## Code style
 
@@ -45,11 +44,11 @@ line is optional and marks a conceptual break.
 
 - **Construct**: a statement that owns a block of statements. Examples: `if`/`else`, `match`/`switch`,
   `for`/`while`/`loop`/`do`, `try`/`catch`/`finally`, `with`/`using`, `unsafe`/`defer`/bare `{ }` blocks, nested
-  function definitions, and any statement that carries a multi-line `if`/`match` expression or a statement-body
-  closure inline on a statement that is not a binding. Statements binding to `var`/`const`/`let` — including
-  function or closure definitions — are straight-line code, so no blank line is required between statements that
-  are all straight-line; a construct keeps every blank line rule 1 gives it. All branches of one construct (`if` +
-  `else if` + `else`, `try` + `catch` + `finally`) count as one construct.
+  function definitions, and any statement that carries a multi-line `if`/`match` expression or a statement-body closure
+  inline on a statement that is not a binding. Statements binding to `var`/`const`/`let` — including function or closure
+  definitions — are straight-line code, so no blank line is required between statements that are all straight-line; a
+  construct keeps every blank line rule 1 gives it. All branches of one construct (`if` + `else if` + `else`, `try` +
+  `catch` + `finally`) count as one construct.
 - **Straight-line code**: every other statement (declarations, assignments, calls, `return`, `break`, `continue`).
   One-line conditional expressions (`a ? b : c`, `x if c else y`, comprehensions) are straight-line code.
 
@@ -85,9 +84,9 @@ write.
 
 ### Formatters
 
-Neovim formats each file when the user saves it; never run a formatter yourself. When `task pre` reports unformatted
-files, name them: the user formats them by saving them in Neovim. No formatter enforces this rule: insert the blank
-lines yourself, then confirm the result still satisfies every rule above.
+After changing files, run `nix develop -c task format`, never a formatter directly, so the project's pinned tools and
+configs decide the formatting. No formatter enforces this rule: insert the blank lines yourself, then confirm the result
+still satisfies every rule above.
 
 ### Examples
 

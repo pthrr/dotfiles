@@ -121,14 +121,15 @@ export async function packInputs(sourcePath: string, destinationPath: string) {
 }
 
 if (import.meta.main) {
-    try {
-        if (process.argv.length !== 4) {
-            throw new Error("usage: pack.ts <source-directory> <new-chunks-directory>");
+    if (process.argv.length !== 4) {
+        console.error("usage: pack.mts <source-directory> <new-chunks-directory>");
+        process.exitCode = 2;
+    } else {
+        try {
+            console.log(JSON.stringify(await packInputs(process.argv[2], process.argv[3])));
+        } catch (error) {
+            console.error(error instanceof Error ? error.message : String(error));
+            process.exitCode = 1;
         }
-
-        console.log(JSON.stringify(await packInputs(process.argv[2], process.argv[3])));
-    } catch (error) {
-        console.error(error instanceof Error ? error.message : String(error));
-        process.exitCode = 1;
     }
 }

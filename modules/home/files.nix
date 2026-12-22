@@ -19,6 +19,7 @@
     ".config/biome/biome.json".source = ../../dotfiles/lang/biome.json;
     ".bazelrc".source = ../../dotfiles/lang/.bazelrc;
     ".prettierrc".source = ../../dotfiles/lang/.prettierrc;
+    ".editorconfig".source = ../../dotfiles/lang/.editorconfig;
 
     ".cargo" = {
       source = ../../dotfiles/lang/.cargo;

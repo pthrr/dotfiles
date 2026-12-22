@@ -19,7 +19,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { chunkBytes, packInputs } from "./pack.ts";
+import { chunkBytes, packInputs } from "./pack.mts";
 
 test("archives round-trip across chunks with writable modes, executables and symlinks", async (context) => {
     const root = mkdtempSync(join(tmpdir(), "offload-pack-"));
@@ -95,7 +95,7 @@ test("a failed archiver removes its own partial destination", (context) => {
         process.execPath,
         [
             "--experimental-strip-types",
-            fileURLToPath(new URL("pack.ts", import.meta.url)),
+            fileURLToPath(new URL("pack.mts", import.meta.url)),
             join(root, "source"),
             join(root, "chunks"),
         ],
@@ -111,12 +111,53 @@ test("runs when invoked through a symlink, as home-manager installs it", (contex
     context.after(() => rmSync(root, { recursive: true, force: true }));
     mkdirSync(join(root, "source"));
     writeFileSync(join(root, "source", "file"), "content");
-    symlinkSync(fileURLToPath(new URL("pack.ts", import.meta.url)), join(root, "pack.ts"));
+    symlinkSync(fileURLToPath(new URL("pack.mts", import.meta.url)), join(root, "pack.mts"));
     const result = spawnSync(
         process.execPath,
-        ["--experimental-strip-types", join(root, "pack.ts"), join(root, "source"), join(root, "chunks")],
+        ["--experimental-strip-types", join(root, "pack.mts"), join(root, "source"), join(root, "chunks")],
         { encoding: "utf8" },
     );
     assert.equal(result.status, 0, result.stderr);
     assert.deepEqual(readdirSync(join(root, "chunks")), ["part-000000"]);
+});
+
+test("a source that is not a directory or a missing destination parent is refused", async (context) => {
+    const root = mkdtempSync(join(tmpdir(), "offload-pack-"));
+    context.after(() => rmSync(root, { recursive: true, force: true }));
+    mkdirSync(join(root, "source"));
+    writeFileSync(join(root, "file"), "content");
+    await assert.rejects(packInputs(join(root, "file"), join(root, "chunks")), /source must be a directory/);
+    await assert.rejects(packInputs(join(root, "source"), join(root, "missing/chunks")), /ENOENT/);
+    assert.deepEqual(readdirSync(root).sort(), ["file", "source"]);
+});
+
+test("tar exiting non-zero fails with its message and removes the partial destination", (context) => {
+    const root = mkdtempSync(join(tmpdir(), "offload-pack-"));
+    context.after(() => rmSync(root, { recursive: true, force: true }));
+    mkdirSync(join(root, "source"));
+    mkdirSync(join(root, "bin"));
+    writeFileSync(join(root, "bin/tar"), "#!/bin/sh\necho 'tar: boom' >&2\nexit 2\n", { mode: 0o755 });
+    const result = spawnSync(
+        process.execPath,
+        [
+            "--experimental-strip-types",
+            fileURLToPath(new URL("pack.mts", import.meta.url)),
+            join(root, "source"),
+            join(root, "chunks"),
+        ],
+        { env: { ...process.env, PATH: join(root, "bin") }, encoding: "utf8" },
+    );
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(result.stderr, /tar failed \(2\): tar: boom/);
+    assert.equal(existsSync(join(root, "chunks")), false);
+});
+
+test("a wrong command line exits 2 with the usage", () => {
+    const result = spawnSync(
+        process.execPath,
+        ["--experimental-strip-types", fileURLToPath(new URL("pack.mts", import.meta.url)), "only-one"],
+        { encoding: "utf8" },
+    );
+    assert.equal(result.status, 2);
+    assert.match(result.stderr, /usage: pack\.mts/);
 });

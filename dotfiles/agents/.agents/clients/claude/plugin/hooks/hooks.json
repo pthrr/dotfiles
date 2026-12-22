@@ -6,12 +6,17 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node --experimental-strip-types ~/.agents/clients/claude/bridge.ts",
+            "command": "node --experimental-strip-types ~/.agents/clients/claude/bridge.mts",
             "timeout": 30
           },
           {
             "type": "command",
-            "command": "node --experimental-strip-types ~/.agents/hooks/rules/rules.ts claude",
+            "command": "node --experimental-strip-types ~/.agents/hooks/rules/rules.mts claude",
+            "timeout": 30
+          },
+          {
+            "type": "command",
+            "command": "node --experimental-strip-types ~/.agents/hooks/skills/skills.mts claude",
             "timeout": 30
           }
         ]
@@ -22,7 +27,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node --experimental-strip-types ~/.agents/clients/claude/bridge.ts",
+            "command": "node --experimental-strip-types ~/.agents/clients/claude/bridge.mts",
             "timeout": 30
           }
         ]
@@ -30,11 +35,11 @@
     ],
     "PreToolUse": [
       {
-        "matcher": "^(Bash|apply_patch|Write|Edit|MultiEdit|NotebookEdit)$",
+        "matcher": "^(Bash|apply_patch|Write|Edit|MultiEdit|NotebookEdit|Monitor|EnterWorktree|ExitWorktree|Agent)$",
         "hooks": [
           {
             "type": "command",
-            "command": "node --experimental-strip-types ~/.agents/clients/claude/bridge.ts",
+            "command": "node --experimental-strip-types ~/.agents/clients/claude/bridge.mts",
             "timeout": 30
           }
         ]
@@ -46,12 +51,17 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node --experimental-strip-types ~/.agents/clients/claude/bridge.ts",
+            "command": "node --experimental-strip-types ~/.agents/clients/claude/bridge.mts",
             "timeout": 30
           },
           {
             "type": "command",
-            "command": "node --experimental-strip-types ~/.agents/hooks/rules/rules.ts claude",
+            "command": "node --experimental-strip-types ~/.agents/clients/claude/bridge.mts rules",
+            "timeout": 30
+          },
+          {
+            "type": "command",
+            "command": "node --experimental-strip-types ~/.agents/hooks/skills/skills.mts claude",
             "timeout": 30
           }
         ]
@@ -62,7 +72,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node --experimental-strip-types ~/.agents/clients/claude/bridge.ts",
+            "command": "node --experimental-strip-types ~/.agents/clients/claude/bridge.mts",
             "timeout": 30
           }
         ]
@@ -74,12 +84,12 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node --experimental-strip-types ~/.agents/clients/claude/bridge.ts",
+            "command": "node --experimental-strip-types ~/.agents/clients/claude/bridge.mts",
             "timeout": 30
           },
           {
             "type": "command",
-            "command": "node --experimental-strip-types ~/.agents/hooks/rules/rules.ts claude",
+            "command": "node --experimental-strip-types ~/.agents/clients/claude/bridge.mts rules",
             "timeout": 30
           }
         ]

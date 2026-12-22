@@ -5,14 +5,15 @@ commands: "renovate renovate-config-validator"
 
 # Renovate
 
-Renovate opens as few merge requests as it can: one with every minor and patch update, and one for lockfile maintenance,
-which Renovate never groups with other updates. Majors come through the project's `task update` (taskfile.md), run where
-their API breaks get fixed.
+Renovate opens as few merge requests as it can: one with every minor and patch update of every layer, and one for
+lockfile maintenance, which Renovate never groups with other updates. It proposes no majors: they come through the
+project's `task update`, run where their API breaks get fixed.
 
 ```json
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "extends": ["config:recommended", "group:all"],
+  "separateMajorMinor": true,
   "minimumReleaseAge": "7 days",
   "minimumReleaseAgeBehaviour": "timestamp-optional",
   "lockFileMaintenance": { "enabled": true },
@@ -24,7 +25,11 @@ their API breaks get fixed.
 - `config:recommended` is Renovate's baseline: the dependency dashboard, workarounds for known registry quirks,
   replacements for deprecated packages, and skipping test fixtures. `group:all` comes after it, so its one group
   overrides the baseline's groups.
-- `group:all` puts every update of every layer into one merge request.
+- `group:all` puts every update of every layer into one merge request. It also sets `separateMajorMinor: false`:
+  Renovate then looks up only the newest release of a dependency, so once a newer major exists the one update is a
+  major, `packageRules` drops it, and the dependency gets no minor or patch update either.
+- `separateMajorMinor: true`, set after the preset, restores the separate lookup, so minor and patch updates keep coming
+  while a major is pending.
 - `minimumReleaseAge` holds back what Renovate proposes until it is 7 days old; the default
   `internalChecksFilter: "strict"` then proposes the newest release that is.
 - `minimumReleaseAgeBehaviour: "timestamp-optional"` lets through updates without a release timestamp, which includes

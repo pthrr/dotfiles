@@ -50,11 +50,20 @@ in
     };
     # OpenCode finds ~/.agents/skills on its own; only the plugin needs naming.
     ".config/opencode/opencode.json".source = opencodeConfig;
+    # Vibe also discovers ~/.agents/skills directly. hooks.toml stays separate
+    # from config.toml, which Vibe's own setup and settings keep writing.
+    ".vibe/hooks.toml".source = ../../dotfiles/agents/.agents/clients/vibe/hooks.toml;
+    # Muse Code also discovers ~/.agents/skills directly. settings.json stays
+    # writable and points at this managed hooks file.
+    ".config/muse/managed-hooks.json".source =
+      ../../dotfiles/agents/.agents/clients/meta-muse-code/hooks.json;
     # One global instructions file under each client's own name. No client reads
     # ~/.agents/AGENTS.md, but it gives skills one path that names no client.
     ".claude/CLAUDE.md".source = ../../dotfiles/agents/.agents/AGENTS.md;
     ".codex/AGENTS.md".source = ../../dotfiles/agents/.agents/AGENTS.md;
     ".config/opencode/AGENTS.md".source = ../../dotfiles/agents/.agents/AGENTS.md;
+    ".vibe/AGENTS.md".source = ../../dotfiles/agents/.agents/AGENTS.md;
+    ".config/muse/AGENTS.md".source = ../../dotfiles/agents/.agents/AGENTS.md;
   }
   // codexSkills;
 }

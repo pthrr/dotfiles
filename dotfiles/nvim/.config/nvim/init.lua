@@ -68,82 +68,6 @@ end
 -- 3. HELPER FUNCTIONS
 -- ==============================================================================
 
---- Runs an external formatter command synchronously.
---- Formats via a temp file so the original is never touched — Neovim's own
---- :w writes the formatted buffer, avoiding mtime mismatch warnings.
---- @param cmd string The command to execute
---- @param args table Command arguments (must include the file path to format)
---- @param cwd string|nil Directory to run the command in; nil runs it in Neovim's working directory
-local function run_external_formatter(cmd, args, cwd)
-    if vim.fn.executable(cmd) ~= 1 then
-        vim.notify("Formatter not found: " .. cmd, vim.log.levels.WARN)
-        return
-    end
-
-    local view = vim.fn.winsaveview()
-    local file = vim.fn.expand("%:p")
-    local dir = vim.fn.fnamemodify(file, ":h")
-    local ext = vim.fn.fnamemodify(file, ":e")
-    local tmpfile = dir .. "/.nvim_fmt_" .. vim.fn.getpid() .. "." .. ext
-
-    if not pcall(vim.fn.writefile, vim.api.nvim_buf_get_lines(0, 0, -1, false), tmpfile) then
-        vim.fn.delete(tmpfile)
-        vim.notify("Formatter: could not write " .. tmpfile, vim.log.levels.ERROR)
-        return
-    end
-
-    -- Swap the real file path for the temp file in the formatter args
-    local tmp_args = {}
-    for _, arg in ipairs(args) do
-        if vim.fn.fnamemodify(arg, ":p") == file then
-            tmp_args[#tmp_args + 1] = tmpfile
-        else
-            tmp_args[#tmp_args + 1] = arg
-        end
-    end
-
-    local result = vim.system(vim.list_extend({ cmd }, tmp_args), { cwd = cwd, text = true }):wait()
-    local exit_code = result.code
-    local output = result.stdout .. result.stderr
-
-    if exit_code ~= 0 then
-        vim.fn.delete(tmpfile)
-        vim.notify(string.format("%s failed (exit %d): %s", cmd, exit_code, vim.trim(output)), vim.log.levels.ERROR)
-        return
-    end
-
-    local ok, new_lines = pcall(vim.fn.readfile, tmpfile)
-    vim.fn.delete(tmpfile)
-
-    if not ok then
-        vim.notify("Formatter: could not read " .. tmpfile, vim.log.levels.ERROR)
-        return
-    end
-
-    -- Apply only changed lines to preserve buffer state (folds, marks, etc.)
-    local cur_lines = vim.api.nvim_buf_get_lines(0, 0, -1, false)
-    local first = 1
-    local max_common = math.min(#new_lines, #cur_lines)
-    while first <= max_common and new_lines[first] == cur_lines[first] do
-        first = first + 1
-    end
-    if first <= max_common or #new_lines ~= #cur_lines then
-        local last_new = #new_lines
-        local last_cur = #cur_lines
-        while last_new >= first and last_cur >= first and new_lines[last_new] == cur_lines[last_cur] do
-            last_new = last_new - 1
-            last_cur = last_cur - 1
-        end
-        local replacement = {}
-        for i = first, last_new do
-            replacement[#replacement + 1] = new_lines[i]
-        end
-        vim.api.nvim_buf_set_lines(0, first - 1, last_cur, false, replacement)
-        vim.api.nvim_exec_autocmds("TextChanged", { buffer = 0 })
-    end
-    vim.fn.winrestview(view)
-end
-
 --- Finds node_modules/<relative> in `dir` or the nearest parent that has it, so
 --- pnpm/yarn workspaces that hoist node_modules work.
 --- @param dir string Directory to start from
@@ -164,6 +88,17 @@ local function find_node_modules_path(dir, relative)
         end
 
         dir = parent
+    end
+end
+
+--- An LSP cmd that starts node_modules/<relative> of the project, else `fallback`.
+--- @param relative string Path below node_modules, e.g. ".bin/tsc"
+--- @param fallback string|nil Command when the project has none
+--- @param args string[] Arguments of the server
+local function node_modules_lsp(relative, fallback, args)
+    return function(dispatchers, config)
+        local binary = find_node_modules_path(config.root_dir, relative) or fallback
+        return vim.lsp.rpc.start(vim.list_extend({ binary }, args), dispatchers, { cwd = config.root_dir })
     end
 end
 
@@ -357,10 +292,7 @@ now(function()
             end,
         },
         tsgo = {
-            cmd = function(dispatchers, config)
-                local tsc = find_node_modules_path(config.root_dir, ".bin/tsc")
-                return vim.lsp.rpc.start({ tsc, "--lsp", "--stdio" }, dispatchers, { cwd = config.root_dir })
-            end,
+            cmd = node_modules_lsp(".bin/tsc", nil, { "--lsp", "--stdio" }),
             filetypes = { "typescript", "javascript", "typescriptreact", "javascriptreact" },
             root_dir = function(bufnr, on_dir)
                 local root = vim.fs.root(bufnr, { "package.json", "tsconfig.json" })
@@ -379,9 +311,6 @@ now(function()
             cmd = { "gopls" },
             filetypes = { "go", "gomod", "gowork", "gotmpl" },
             root_markers = { "go.work", "go.mod", "go.sum", ".git", ".jj" },
-            -- gofumpt is deliberately left off: save-time formatting goes through
-            -- goimports (plain gofmt style + import fixing), and a stricter gopls
-            -- would make :lua vim.lsp.buf.format() disagree with :w.
             settings = {
                 gopls = {
                     staticcheck = true,
@@ -400,10 +329,7 @@ now(function()
         biome = {
             -- The project's own Biome when its node_modules has one (tinywdf,
             -- einx-js), else the one on PATH (home packages or a nix dev shell).
-            cmd = function(dispatchers, config)
-                local biome = find_node_modules_path(config.root_dir, ".bin/biome") or "biome"
-                return vim.lsp.rpc.start({ biome, "lsp-proxy" }, dispatchers, { cwd = config.root_dir })
-            end,
+            cmd = node_modules_lsp(".bin/biome", "biome", { "lsp-proxy" }),
             filetypes = { "typescript", "javascript", "typescriptreact", "javascriptreact", "vue" },
             -- Without a biome.json in the project, Biome uses ~/.config/biome/biome.json.
             root_dir = function(bufnr, on_dir)
@@ -555,174 +481,6 @@ now(function()
     })
 end)
 
--- Autoformat on save using external formatters only. LSP formatting is never
--- used, so the result does not depend on which language server is attached.
--- The formatter is chosen by filetype, so `*.lagda.md` (filetype agda) is skipped.
--- Each entry is the command and its arguments; the file path is appended.
-local formatters = {
-    rust = { "rustfmt" },
-    typst = { "typstyle", "-i" },
-    tla = { "tlafmt" },
-    zig = { "zig", "fmt" },
-    go = { "goimports", "-w" },
-    c = { "clang-format", "-i" },
-    cpp = { "clang-format", "-i" },
-    sh = { "shfmt", "-w" },
-    bash = { "shfmt", "-w" },
-    zsh = { "shfmt", "-w" },
-    python = { "ruff", "format", "--quiet" },
-    typescript = { "biome", "format", "--write", "--no-errors-on-unmatched" },
-    typescriptreact = { "biome", "format", "--write", "--no-errors-on-unmatched" },
-    javascript = { "biome", "format", "--write", "--no-errors-on-unmatched" },
-    javascriptreact = { "biome", "format", "--write", "--no-errors-on-unmatched" },
-    json = { "biome", "format", "--write", "--no-errors-on-unmatched" },
-    jsonc = { "biome", "format", "--write", "--no-errors-on-unmatched" },
-    yaml = { "biome", "format", "--write", "--no-errors-on-unmatched" },
-    vue = { "prettier", "--write" },
-    markdown = { "prettier", "--write" },
-    lua = { "stylua" },
-    nix = { "nixfmt" },
-}
-
--- The directory of the nearest biome.json above dir, else the global config's.
-local function biome_config_dir(dir)
-    local config = vim.fs.find({ "biome.json", "biome.jsonc" }, { path = dir, upward = true })[1]
-    return config and vim.fs.dirname(config) or vim.fn.expand("~/.config/biome")
-end
-
--- Editions by manifest, each with the modification times it was read at.
-local rust_editions = {}
-
-local function modified(path)
-    local stat = vim.uv.fs_stat(path)
-    return stat and stat.mtime.sec
-end
-
--- The edition of the crate whose Cargo.toml is nearest above dir, as Cargo resolves it, so
--- `edition.workspace = true` and the 2015 default hold. Cached until the crate's or its
--- workspace's Cargo.toml changes. nil outside a crate: rustfmt then assumes 2015, as rustc
--- does for a loose file. false when Cargo cannot answer, so the save is not formatted with a
--- guessed edition.
-local function rust_edition(dir)
-    local manifest = vim.fs.find("Cargo.toml", { path = dir, upward = true })[1]
-
-    if not manifest then
-        return nil
-    end
-
-    local cached = rust_editions[manifest]
-
-    if cached and cached.mtime == modified(manifest) and cached.root_mtime == modified(cached.root) then
-        return cached.edition
-    end
-
-    local command = { "cargo", "metadata", "--no-deps", "--format-version", "1", "--manifest-path", manifest }
-    local started, process = pcall(vim.system, command, { text = true })
-    local result = started and process:wait()
-
-    if not result or result.code ~= 0 then
-        local reason = result and vim.trim(result.stderr) or tostring(process)
-        vim.notify("cargo metadata failed, not formatted: " .. reason, vim.log.levels.ERROR)
-        return false
-    end
-
-    local metadata = vim.json.decode(result.stdout)
-    local manifest_real = vim.uv.fs_realpath(manifest)
-    local edition = nil
-
-    for _, package in ipairs(metadata.packages) do
-        if vim.uv.fs_realpath(package.manifest_path) == manifest_real then
-            edition = package.edition
-        end
-    end
-
-    local root = vim.fs.joinpath(metadata.workspace_root, "Cargo.toml")
-    rust_editions[manifest] = {
-        edition = edition,
-        mtime = modified(manifest),
-        root = root,
-        root_mtime = modified(root),
-    }
-    return edition
-end
-
-autocmd("BufWritePre", {
-    pattern = {
-        "*.c",
-        "*.cc",
-        "*.cpp",
-        "*.h",
-        "*.hpp", -- C/C++
-        "*.rs", -- Rust
-        "*.ts",
-        "*.tsx",
-        "*.js",
-        "*.jsx", -- TypeScript/JavaScript
-        "*.json",
-        "*.jsonc", -- JSON
-        "*.yaml",
-        "*.yml", -- YAML
-        "*.vue", -- Vue
-        "*.sh",
-        "*.bash",
-        "*.zsh",
-        ".bashrc",
-        ".bash_profile", -- Shell scripts
-        "*.py", -- Python
-        "*.zig", -- Zig
-        "*.go", -- Go
-        "*.tla", -- TLA+
-        "*.typ", -- Typst
-        "*.lua", -- Lua
-        "*.nix", -- Nix
-        "*.md", -- Markdown
-    },
-    callback = function()
-        local formatter = formatters[vim.bo.filetype]
-
-        if not formatter then
-            return
-        end
-
-        local cmd = formatter[1]
-        local args = vim.list_slice(formatter, 2)
-        local dir = vim.fn.expand("%:p:h")
-        local cwd = nil
-
-        if cmd == "biome" then
-            -- The project's own Biome when its node_modules has one, as for prettier.
-            -- Biome takes its project directory from where it runs and, run from anywhere
-            -- else, refuses a file at or below its config as a "nested root configuration".
-            -- So it runs from the config's directory, and is told that config explicitly.
-            cmd = find_node_modules_path(dir, ".bin/biome") or cmd
-            cwd = biome_config_dir(dir)
-            args[#args + 1] = "--config-path=" .. cwd
-        elseif cmd == "prettier" then
-            -- Prefer the project's prettier so formatting matches its version and plugins
-            cmd = find_node_modules_path(dir, ".bin/prettier") or cmd
-        elseif cmd == "rustfmt" then
-            local edition = rust_edition(dir)
-
-            if edition == false then
-                return
-            end
-
-            if edition then
-                vim.list_extend(args, { "--edition", edition })
-            end
-        elseif cmd == "stylua" then
-            local config_path = vim.fn.expand("~") .. "/.config/stylua/stylua.toml"
-
-            if vim.fn.filereadable(config_path) == 1 then
-                vim.list_extend(args, { "--config-path", config_path })
-            end
-        end
-
-        args[#args + 1] = vim.fn.expand("%")
-        run_external_formatter(cmd, args, cwd)
-    end,
-})
-
 -- ==============================================================================
 -- 5. PLUGINS
 -- ==============================================================================
@@ -802,14 +560,14 @@ end)
 later(function()
     require("mini.trailspace").setup({})
 
-    -- Auto-trim on save. Markdown hard line breaks are two trailing spaces.
+    -- Auto-trim on save. Markdown hard line breaks are two trailing spaces, so
+    -- Markdown loses only its trailing blank lines.
     autocmd("BufWritePre", {
         callback = function(args)
-            if vim.bo[args.buf].filetype == "markdown" then
-                return
+            if vim.bo[args.buf].filetype ~= "markdown" then
+                MiniTrailspace.trim()
             end
 
-            MiniTrailspace.trim()
             MiniTrailspace.trim_last_lines()
         end,
     })
@@ -1281,9 +1039,11 @@ do
         end
 
         local parser, query = comment_parser(bufnr)
+
         if not parser then
             return
         end
+
         local tree = parser:parse()[1]
         if not tree then
             return
@@ -1294,17 +1054,21 @@ do
 
         for _, node in query:iter_captures(root, bufnr, 0, -1) do
             local sr, sc, er, ec = node:range()
+
             -- Node ranges may include trailing newline (er=next row, ec=0); skip that row
             if ec == 0 and er > sr then
                 er = er - 1
                 ec = #(buf_lines[er + 1] or "")
             end
+
             local multiline = er > sr
+
             for row = sr, er do
                 local s_col = row == sr and sc or 0
                 local line = buf_lines[row + 1] or ""
                 local e_col = row == er and ec or #line
                 local before = line:sub(1, s_col)
+
                 if before:match("^%s*$") then
                     -- Comment-only line: part of a run; single-line runs are dropped below
                     fold_lines[row + 1] = true
@@ -1401,10 +1165,6 @@ do
         return {
             { indent .. "… " .. count .. " comments", "Comment" },
         }
-    end
-
-    local function any_hidden(bufnr)
-        return vim.b[bufnr].comments_hidden == true
     end
 
     -- The buffer's runs, sorted by first line.
@@ -1553,7 +1313,7 @@ do
             return
         end
 
-        local hidden = any_hidden(bufnr)
+        local hidden = vim.b[bufnr].comments_hidden == true
 
         -- vim.wo[0][0] is :setlocal, so these options stay with this buffer instead
         -- of leaking into the next buffer shown in the window.
@@ -1691,7 +1451,7 @@ do
             end
 
             vim.keymap.set("n", "<leader>cc", function()
-                vim.b[args.buf].comments_hidden = not any_hidden(args.buf)
+                vim.b[args.buf].comments_hidden = not vim.b[args.buf].comments_hidden
                 collapse_after_toggle(args.buf)
             end, kopts("Toggle all comment visibility"))
 

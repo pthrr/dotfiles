@@ -3,7 +3,7 @@
  * The hooks authorize operations; they do not sandbox what an approved program
  * does, and cancelling a running mutation is best effort and undoes nothing.
  *
- * The input is the neutral event of ../event.ts. A client without turn ids
+ * The input is the neutral event of ../event.mts. A client without turn ids
  * sends none, and the turn checks then have nothing to compare.
  */
 import { spawnSync } from "node:child_process";
@@ -23,8 +23,8 @@ import {
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { canonicalPath, context, fullPath, succeeded, toolEffect, unique } from "../event.ts";
-import type { Effect, HookInput } from "../event.ts";
+import { canonicalPath, context, fullPath, succeeded, toolEffect, unique } from "../event.mts";
+import type { Effect, HookInput } from "../event.mts";
 
 type Snapshot = { path: string; hash: string; identity: string };
 type Proposal = Snapshot & { id: string; shown: boolean; approved: boolean };
@@ -40,7 +40,6 @@ type State = {
 };
 type GateRecord = {
     ambiguous?: boolean;
-    plan_written?: string;
     governed_by?: string;
     presented?: string;
     hash?: string;
@@ -57,39 +56,77 @@ const freshState = (): State => ({
     inFlight: [],
 });
 let currentEvent: string | undefined;
+let currentSessionId: string | undefined;
 let freePlanWrite = false;
+// A client may kill a hook after 30 s and then let the call through, so the
+// lock wait and every write-gate.sh run share one deadline, and a check that
+// runs out of time blocks.
+const timeLimit = 25_000;
+let deadline = 0;
 
-// Harness config, memory and state, plus /tmp and ~/tmp, are exempt, and so is
-// PLAN.md anywhere. Only declared file targets qualify; a shell working directory
-// is never a target. A dotfile directly in $HOME cannot be covered: that would mean
-// exempting $HOME, which would ungate every non-repo tree under it. Home Manager's
-// links are read-only; edit their sources in the dotfiles repo.
-function exemptPath(path: string): boolean {
+// ~/.agents, /tmp and ~/tmp are exempt trees. So is the client's own memory and
+// state, never its configuration, which can switch the hooks off: the client
+// names those directories in AGENT_GATE_EXEMPT, separated by colons and
+// relative to $HOME, so the gate names no client. A
+// dotfile directly in $HOME cannot be covered: that would mean exempting $HOME,
+// which would ungate every non-repo tree under it, so an empty entry is skipped.
+// Home Manager's links are read-only; edit their sources in the dotfiles repo.
+function exemptRoots(): string[] {
     const userHome = canonicalPath(homedir());
-    const roots = [".claude", ".codex", ".agents", ".config/opencode", ".local/share/opencode", "tmp"].map(
-        (directory) => join(userHome, directory),
-    );
+    const client = (process.env.AGENT_GATE_EXEMPT ?? "").split(":").filter((directory) => directory !== "");
+    const roots = [".agents", "tmp", ...client].map((directory) => join(userHome, directory));
     roots.push("/tmp");
-    return basename(path) === "PLAN.md" || roots.some((directory) => path.startsWith(`${directory}/`));
+    return roots;
+}
+
+// A file target is free under an exempt tree, and a PLAN.md anywhere. Only
+// declared file targets qualify; a shell working directory is never a target.
+function exemptPath(path: string): boolean {
+    return basename(path) === "PLAN.md" || exemptRoots().some((directory) => path.startsWith(`${directory}/`));
 }
 
 // A write under an exempt tree needs neither state nor write-gate.sh, which keeps
-// no list of its own. A PLAN.md still goes through: the gate records it as written.
+// no list of its own. A PLAN.md still takes the lock: the gate records it as written.
 function ungated(path: string): boolean {
     return basename(path) !== "PLAN.md" && exemptPath(path);
 }
 
 // Arbitrary programs have unknowable write sets, so write-gate.sh judges a
-// mutating shell command as one pseudo-file in its working directory.
+// mutating shell command as one pseudo-file in its working directory. So is a
+// read-only git command that runs in an exempt tree, root included: git status,
+// diff, log and show honour the repository's own config, which can name programs
+// to run, and an agent writes the repositories there without consent.
 function gateEffect(input: HookInput): Effect {
     const effect = toolEffect(input);
 
-    if (!effect.shell || effect.readonly) {
+    if (!effect.shell) {
+        return effect;
+    }
+
+    const roots = exemptRoots();
+    const exemptGit = effect.git.some((directory) => {
+        const path = `${canonicalPath(directory)}/`;
+        return roots.some((root) => path.startsWith(`${root}/`));
+    });
+
+    if (effect.readonly && !exemptGit) {
         return effect;
     }
 
     const args = input.tool_input ?? {};
-    return { ...effect, paths: [fullPath(".shell-command", fullPath(args.workdir ?? input.cwd, input.cwd))] };
+    const pseudo = fullPath(".shell-command", fullPath(args.workdir ?? input.cwd, input.cwd));
+    return { ...effect, readonly: false, paths: [pseudo] };
+}
+
+// The time left before the deadline, for the next wait.
+function remaining(): number {
+    const left = deadline - Date.now();
+
+    if (!(left > 0)) {
+        throw new Error("the check ran out of time");
+    }
+
+    return left;
 }
 
 function snapshot(path: string): Snapshot | null {
@@ -142,9 +179,13 @@ function gate(mode: "pre-write" | "stop", input: HookInput, state: State, fields
         input: JSON.stringify({ ...input, ...fields, prompt: state.prompt, proposal: state.proposal }),
         encoding: "utf8",
         cwd: input.cwd,
-        timeout: 20_000,
+        timeout: remaining(),
         maxBuffer: 2 * 1024 * 1024,
     });
+
+    if ((result.error as NodeJS.ErrnoException | undefined)?.code === "ETIMEDOUT") {
+        throw new Error("the check ran out of time");
+    }
 
     if (result.error) {
         throw result.error;
@@ -162,6 +203,13 @@ function gate(mode: "pre-write" | "stop", input: HookInput, state: State, fields
 }
 
 type HumanEvent = { id: string; prompt: string; turnId: string | null };
+
+function statePaths(namespace: string, session: string) {
+    const root = join(process.env.XDG_STATE_HOME ?? join(homedir(), ".local/state"), "agent-hooks", namespace);
+    const key = createHash("sha256").update(session).digest("hex");
+    const path = join(root, `${key}.json`);
+    return { root, path, lock: join(root, `${key}.lock`), journal: `${path}.human` };
+}
 
 function readHuman(path: string): HumanEvent | null {
     if (!existsSync(path)) {
@@ -219,7 +267,7 @@ function dispatch(input: HookInput, state: State, journal: string): number {
         // uniquely tagged reason, never a substring.
         const feedback = state.stopFeedback && input.prompt === state.stopFeedback;
 
-        if (input.synthetic === true || input.continuation === true || feedback) {
+        if (input.synthetic === true || feedback) {
             state.turnId = input.turn_id ?? state.turnId;
 
             if (feedback) {
@@ -228,6 +276,11 @@ function dispatch(input: HookInput, state: State, journal: string): number {
 
             return 0;
         }
+
+        // A human prompt delivered into an active turn is a steered message:
+        // it records and revokes like any other human prompt, but it is not
+        // its own message, so it can never grant approval.
+        const steered = input.continuation === true;
 
         const latest = readHuman(journal);
 
@@ -244,10 +297,10 @@ function dispatch(input: HookInput, state: State, journal: string): number {
 
         if (state.proposal) {
             // An ok received before presentation never approves a future plan.
-            state.proposal.approved = input.prompt === "ok" && state.proposal.shown;
+            state.proposal.approved = !steered && input.prompt === "ok" && state.proposal.shown;
         }
 
-        if (input.prompt !== "ok" && (state.inFlight.length || wasApproved)) {
+        if ((steered || input.prompt !== "ok") && (state.inFlight.length || wasApproved)) {
             context(
                 event,
                 "Implementation paused. Request cancellation of running mutating commands using the client's interrupt controls. Keep the batch paused until a new exact ok; reading remains allowed.",
@@ -293,10 +346,16 @@ function dispatch(input: HookInput, state: State, journal: string): number {
             return 2;
         }
 
-        const records: GateRecord[] = [];
+        const plans: string[] = [];
 
         for (const path of effect.paths) {
-            if (ungated(path)) {
+            // A shell command's pseudo-path is never free, wherever it runs:
+            // write-gate.sh requires the approved plan for every one.
+            if (!effect.shell && exemptPath(path)) {
+                if (basename(path) === "PLAN.md") {
+                    plans.push(path);
+                }
+
                 continue;
             }
 
@@ -306,8 +365,6 @@ function dispatch(input: HookInput, state: State, journal: string): number {
                 console.error(result.reason);
                 return result.status;
             }
-
-            records.push(...result.records);
         }
 
         if (!unrestricted && !humanCurrent(state, journal)) {
@@ -315,7 +372,7 @@ function dispatch(input: HookInput, state: State, journal: string): number {
             return 2;
         }
 
-        state.plansWritten = unique([...state.plansWritten, ...records.flatMap((record) => record.plan_written ?? [])]);
+        state.plansWritten = unique([...state.plansWritten, ...plans]);
 
         if (!effect.readonly && !unrestricted) {
             state.inFlight = unique([...state.inFlight, input.tool_use_id ?? input.tool_name ?? "write"]);
@@ -387,7 +444,7 @@ function dispatch(input: HookInput, state: State, journal: string): number {
 
 function main(namespace: string, normalize: (source: string) => string, locked: boolean): number {
     if (typeof namespace !== "string" || !/^[a-z][a-z0-9-]*$/.test(namespace)) {
-        throw new Error("usage: gate.ts <client>");
+        throw new Error("usage: gate.mts <client>");
     }
 
     let source = normalize(readFileSync(0, "utf8"));
@@ -397,6 +454,8 @@ function main(namespace: string, normalize: (source: string) => string, locked: 
     if (typeof input.session_id !== "string" || !input.session_id) {
         throw new Error("missing session_id");
     }
+
+    currentSessionId = input.session_id;
 
     if (typeof input.cwd !== "string" || !statSync(input.cwd).isDirectory()) {
         throw new Error("missing or invalid cwd");
@@ -412,18 +471,15 @@ function main(namespace: string, normalize: (source: string) => string, locked: 
         }
     }
 
-    const root = join(process.env.XDG_STATE_HOME ?? join(homedir(), ".local/state"), "agent-hooks", namespace);
+    const { root, path, lock, journal } = statePaths(namespace, input.session_id);
+
     mkdirSync(root, { recursive: true, mode: 0o700 });
-    const key = createHash("sha256").update(input.session_id).digest("hex");
-    const path = join(root, `${key}.json`);
-    const lock = join(root, `${key}.lock`);
-    const journal = `${path}.human`;
 
     if (!locked) {
         // Publish human events before waiting for the policy lock. A question
         // must be able to revoke an approval check that is already running.
         const promptEvent = input.hook_event_name === "UserPromptSubmit";
-        const markedSynthetic = input.synthetic === true || input.continuation === true;
+        const markedSynthetic = input.synthetic === true;
         const feedback =
             promptEvent && existsSync(path) ? JSON.parse(readFileSync(path, "utf8")).stopFeedback : undefined;
         const correlated = typeof feedback === "string" && input.prompt === feedback;
@@ -448,15 +504,36 @@ function main(namespace: string, normalize: (source: string) => string, locked: 
 
         closeSync(openSync(lock, "a", 0o600));
         chmodSync(lock, 0o600);
+        const wait = remaining();
         const result = spawnSync(
             "flock",
-            ["-x", "-w", "20", lock, process.execPath, "--experimental-strip-types", entrypoint, namespace, "--locked"],
+            [
+                "-x",
+                // flock exits with 75 when the wait runs out. Whole seconds: it
+                // reads a fraction in the locale's notation.
+                "-E",
+                "75",
+                "-w",
+                String(Math.floor(wait / 1000)),
+                lock,
+                process.execPath,
+                "--experimental-strip-types",
+                entrypoint,
+                namespace,
+                "--locked",
+                String(deadline),
+            ],
             {
                 input: source,
                 encoding: "utf8",
+                timeout: wait,
                 maxBuffer: 2 * 1024 * 1024,
             },
         );
+
+        if (result.status === 75 || (result.error as NodeJS.ErrnoException | undefined)?.code === "ETIMEDOUT") {
+            throw new Error("the check ran out of time");
+        }
 
         if (result.error) {
             throw result.error;
@@ -506,12 +583,29 @@ function main(namespace: string, normalize: (source: string) => string, locked: 
 
 // The exit code for the hook event on stdin, after the client's bridge has
 // normalized it: 0 allows, 2 blocks. A broken check blocks, except an exempt
-// write and the end of a turn.
-export function run(namespace: string, normalize = (source: string) => source, locked = false): number {
+// write and the end of a turn; so does one that runs out of time. The locked
+// re-run keeps the deadline of the hook that started it.
+export function run(
+    namespace: string,
+    normalize = (source: string) => source,
+    locked = false,
+    until = Date.now() + timeLimit,
+): number {
+    deadline = until;
+
     try {
         return main(namespace, normalize, locked);
     } catch (error) {
         const detail = error instanceof Error ? error.message : String(error);
+
+        // A failed revocation must not leave the previous human journal authoritative.
+        if (currentSessionId && (currentEvent === "SessionStart" || currentEvent === "UserPromptSubmit")) {
+            try {
+                rmSync(statePaths(namespace, currentSessionId).journal, { force: true });
+            } catch {
+                // Preserve the original failure; state errors still block later tools.
+            }
+        }
 
         if (freePlanWrite) {
             console.error(`agent-hooks: proposal bookkeeping unavailable: ${detail}; allowing the exempt write.`);
@@ -529,5 +623,6 @@ export function run(namespace: string, normalize = (source: string) => source, l
 }
 
 if (import.meta.main) {
-    process.exitCode = run(process.argv[2], undefined, process.argv[3] === "--locked");
+    const locked = process.argv[3] === "--locked";
+    process.exitCode = run(process.argv[2], undefined, locked, locked ? Number(process.argv[4]) : undefined);
 }

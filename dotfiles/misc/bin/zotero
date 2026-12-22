@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-API=${ZOTERO_LOCAL_API:-http://localhost:23119/api/users/0}
+API=http://localhost:23119/api/users/0
 
 die() {
     printf 'zotero: %s\n' "$*" >&2
@@ -97,6 +97,17 @@ format_collections() {
     '
 }
 
+# A listing as JSON with --json, else through its formatter.
+show() {
+    local json=$1 format=$2 response=$3
+
+    if [ "$json" -eq 1 ]; then
+        jq . <<<"$response"
+    else
+        "$format" <<<"$response"
+    fi
+}
+
 format_item() {
     local item=$1 children=$2 collections=$3
 
@@ -177,17 +188,12 @@ cmd_search() {
     local response
     response=$(fetch "search" "$endpoint" "${args[@]}")
 
-    if [ "$json" -eq 1 ]; then
-        jq . <<<"$response"
-        return
-    fi
-
-    if [ "$(jq 'length' <<<"$response")" -eq 0 ]; then
+    if [ "$json" -eq 0 ] && [ "$(jq 'length' <<<"$response")" -eq 0 ]; then
         printf 'no matches\n' >&2
         return
     fi
 
-    format_items <<<"$response"
+    show "$json" format_items "$response"
 }
 
 cmd_recent() {
@@ -203,13 +209,7 @@ cmd_recent() {
 
     local response
     response=$(fetch "recent items" "$API/items/top" --get --data-urlencode "limit=$limit" --data-urlencode "sort=dateAdded" --data-urlencode "direction=desc")
-
-    if [ "$json" -eq 1 ]; then
-        jq . <<<"$response"
-        return
-    fi
-
-    format_items <<<"$response"
+    show "$json" format_items "$response"
 }
 
 cmd_collections() {
@@ -224,13 +224,7 @@ cmd_collections() {
 
     local response
     response=$(fetch "collections" "$API/collections")
-
-    if [ "$json" -eq 1 ]; then
-        jq . <<<"$response"
-        return
-    fi
-
-    format_collections <<<"$response"
+    show "$json" format_collections "$response"
 }
 
 cmd_collection() {
@@ -251,13 +245,7 @@ cmd_collection() {
     local response
     fetch "collection $key" "$API/collections/$key" >/dev/null
     response=$(fetch "collection $key" "$API/collections/$key/items/top" --get --data-urlencode "limit=$limit")
-
-    if [ "$json" -eq 1 ]; then
-        jq . <<<"$response"
-        return
-    fi
-
-    format_items <<<"$response"
+    show "$json" format_items "$response"
 }
 
 cmd_item() {

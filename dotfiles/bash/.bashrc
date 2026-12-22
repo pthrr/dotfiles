@@ -224,6 +224,42 @@ opencode() {
     fi
 }
 
+vibe() {
+    if [[ $# -gt 0 ]]; then
+        command vibe "$@"
+        return
+    fi
+
+    # Vibe's --continue is folder-scoped on its own and starts a fresh session
+    # when this folder has none yet (verified against 3.2.2), so a bare
+    # invocation always continues, like codex's resume --last.
+    command vibe --continue
+}
+
+muse() {
+    # Auto mode: --approval-mode never silences Muse Code's own prompts, so
+    # the hook gate stays the one approval layer, as with Vibe's seed. The
+    # sandbox stays on; --yolo would switch it off as well.
+    if [[ $# -gt 0 ]]; then
+        command muse --approval-mode never "$@"
+        return
+    fi
+
+    # resume --last is workspace-scoped and fails at once with "no retained
+    # sessions found for this workspace" when this workspace has none yet, so
+    # fall back to a fresh, empty session in that case. A resumed session that
+    # ends non-zero later (Ctrl+C, a crash) returns to the shell instead.
+    local started=$SECONDS status
+    command muse --approval-mode never resume --last && return
+    status=$?
+
+    if ((SECONDS - started >= 2)); then
+        return "$status"
+    fi
+
+    command muse --approval-mode never
+}
+
 # --- Prompt ---
 
 export PROMPT_DIRTRIM=2
@@ -238,7 +274,12 @@ __prompt_command() {
     fi
 
     printf '\033]0;%s\007' "$title_dir"
-    [[ -n "$ZELLIJ" ]] && command zellij action rename-tab "$title_dir" 2>/dev/null
+
+    # Only on a directory change, so a tab renamed by hand keeps its name until the next cd.
+    if [[ -n "$ZELLIJ" && $PWD != "${__zellij_tab_dir-}" ]]; then
+        __zellij_tab_dir=$PWD
+        command zellij action rename-tab "$title_dir" 2>/dev/null
+    fi
 
     if ((last_exit == 0)); then
         LAST_STATUS="✓"
@@ -385,7 +426,7 @@ mksomespace() {
     pnpm store prune
     for r in "$HOME/fun" "$HOME/business" "$HOME/job"; do
         [ -d "$r" ] || continue
-        if find "$r" -type f -name sweep.timestamp -print -quit 2>/dev/null | grep -q .; then
+        if find "$r" -type f -name sweep.timestamp -print -quit 2>/dev/null | command grep -q .; then
             cargo-sweep sweep --file --recursive "$r"
         else
             cargo-sweep sweep --stamp --recursive "$r"

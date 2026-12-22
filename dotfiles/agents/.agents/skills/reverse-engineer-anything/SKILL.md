@@ -1,6 +1,6 @@
 ---
 name: reverse-engineer-anything
-description: Reverse engineer native, managed, Electron/JavaScript, packaged, firmware, and browser targets with REA, and build agent environments (AgentEnv bundles) of web applications from a live instance or a capture. Use shipped-artifact or requested runtime evidence to explain features, compare versions, decompile code, or guide a reconstruction. Skip REA for ordinary source-repository architecture analysis.
+description: "Load this skill when a claim depends on a shipped binary or package, decompilation, requested runtime evidence, or behavior not established by available source: it reverse engineers native, managed, Electron/JavaScript, packaged, firmware, and browser targets with REA, and builds agent environments (AgentEnv bundles) of web applications from a live instance or a capture, to explain features, compare versions, decompile code, or guide a reconstruction. Skip REA for ordinary source-repository architecture analysis."
 metadata:
   version: "59"
 ---
@@ -17,7 +17,7 @@ readiness or provider commands.
 
 Installing this skill supplies instructions; it does not register the REA MCP
 server, install analysis engines, or add tools to an already-running agent.
-The exception is a Claude Code or Codex plugin install: the plugin bundles
+The exception is a client plugin install: the plugin bundles
 this skill and registers its own `rea` server, outside the state that
 `rea setup` and `rea doctor` manage.
 
@@ -61,7 +61,7 @@ registration with an existing installation’s absolute runtime and entry script
 A concrete CLI fallback for an operator-supplied JavaScript tree or ASAR is:
 
 ```bash
-npx -y rea-agents@latest analyze-javascript-application /absolute/path/to/app --json
+pnpm dlx rea-agents@7.1.0 analyze-javascript-application /absolute/path/to/app --json
 ```
 
 No MCP registration or native engine is required. Read the returned Evidence,
@@ -69,7 +69,7 @@ graph, limitations, and unknowns with the same care as an MCP result; the CLI
 returns the Evidence record directly. This fallback does not establish that
 MCP is configured. Native CLI tasks still require their selected engine.
 Prefer an existing `rea` CLI. When none is installed and REA package acquisition
-is within the authorized scope, use `npx -y rea-agents@latest` in its place from a
+is within the authorized scope, use `pnpm dlx rea-agents@7.1.0` in its place from a
 trusted directory outside the target project, with absolute target paths. Managed
 setup binds the current installation directly; retain its runtime and package
 cache entry, or restore that installation before repairing its registration.

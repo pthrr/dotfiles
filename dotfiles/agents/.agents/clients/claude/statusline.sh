@@ -160,34 +160,19 @@ if [[ -n "$transcript_path" && -f "$transcript_path" ]]; then
  ' <"$transcript_path" 2>/dev/null)
 fi
 
-# Whether a plan GOVERNS cwd — a non-empty PLAN.md at or above it, the same walk
-# write-gate.sh uses to gate writes, container boundaries included. A repo-wide
-# "any plan in the repo" rule was wrong: it reported a plan from a directory no
-# plan covers, because an unrelated sibling subtree had one.
+# Whether a plan GOVERNS cwd — a non-empty PLAN.md at or above it, found by the
+# walk write-gate.sh gates writes with: container boundaries included, and a
+# linked worktree without a plan of its own falls back to its main checkout. A
+# repo-wide "any plan in the repo" rule was wrong: it reported a plan from a
+# directory no plan covers, because an unrelated sibling subtree had one.
+# shellcheck source=../../hooks/gate/plan-walk.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../../hooks/gate/plan-walk.sh"
 plan_state="none"
-home=${HOME:-/nonexistent}
-tmp=${TMPDIR:-/tmp}
-d="$cwd"
-while [[ -n "$d" && "$d" != "/" && "$d" != "." ]]; do
-    [[ "$d" == "$home" || "$d" == "$tmp" || "$d" == "/tmp" ]] && break
-    if [[ -s "$d/PLAN.md" ]]; then
-        plan_state="open"
-        break
-    fi
+d=$(realpath -m -- "$cwd" 2>/dev/null)
 
-    # A linked worktree without a plan of its own falls back to its main
-    # checkout, as in write-gate.sh's main_checkout_path.
-    if [[ -f "$d/.git" ]]; then
-        common=$(git -C "$d" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)
-        [[ "${common##*/}" == .git ]] || break
-        [[ "$(git --git-dir="$common" rev-parse --is-bare-repository 2>/dev/null)" == false ]] || break
-        d=${common%/.git}${cwd#"$d"}
-        continue
-    fi
-
-    [[ -e "$d/.git" ]] && break
-    d=$(dirname "$d")
-done
+if find_plan "$d" >/dev/null || { main=$(main_checkout_path "$d/.") && find_plan "$(dirname "$main")" >/dev/null; }; then
+    plan_state="open"
+fi
 
 # Plans elsewhere in the repo are deliberately NOT shown. A `+elsewhere` tag
 # lived here briefly and its only effect was to be misread as the state itself:
@@ -226,16 +211,16 @@ if [[ -n "$transcript_path" && -f "$transcript_path" ]]; then
  startswith("[Request cancelled") or
  . == "";
 
- [.[] | select(.type == "user") |
+ # Newest first, stopping at the first match: gsub over every message is slow
+ first([.[] | select(.type == "user") |
  select(.message.content | type == "string" or
  (type == "array" and any(.[] ; .type == "text")))] |
- reverse |
- map(.message.content |
+ reverse[] |
+ .message.content |
  if type == "string" then .
  else [.[] | select(.type == "text") | .text] | join(" ") end |
- gsub("\n"; " ") | gsub(" +"; " ")) |
- map(select(is_unhelpful | not)) |
- first // ""
+ gsub("\n"; " ") | gsub(" +"; " ") |
+ select(is_unhelpful | not)) // ""
  ' <"$transcript_path" 2>/dev/null)
 
     if [[ -n "$last_user_msg" ]]; then

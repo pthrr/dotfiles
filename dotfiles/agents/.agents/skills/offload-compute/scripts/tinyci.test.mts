@@ -9,17 +9,20 @@ import {
     mkdirSync,
     mkdtempSync,
     openSync,
+    readdirSync,
     readFileSync,
     readlinkSync,
+    rmSync,
     statSync,
     symlinkSync,
     writeFileSync,
 } from "node:fs";
 import { createServer } from "node:http";
-import type { AddressInfo } from "node:net";
+import { type AddressInfo, createServer as createTcpServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { test } from "node:test";
+import { afterEach, test } from "node:test";
+import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import {
     buildTree,
@@ -32,14 +35,26 @@ import {
     runSummary,
     type Run,
     Server,
+    type TreeEntry,
     sha256,
     Store,
     submit,
     wait,
     waitForJob,
-} from "./tinyci.ts";
+} from "./tinyci.mts";
 
-const scratch = () => mkdtempSync(join(tmpdir(), "offload-test-"));
+const scratchDirectories: string[] = [];
+
+/** A new temporary directory, removed once the test that made it has ended. */
+const scratch = () => {
+    const directory = mkdtempSync(join(tmpdir(), "offload-test-"));
+    scratchDirectories.push(directory);
+    return directory;
+};
+
+afterEach(() => {
+    for (const directory of scratchDirectories.splice(0)) rmSync(directory, { recursive: true, force: true });
+});
 
 interface Call {
     method: string;
@@ -54,6 +69,8 @@ interface Fake {
     runs: Map<string, Run>;
     /** Set `message` to refuse every dry run with it, as the server refuses a bad setting. */
     refusal: { message?: string };
+    /** Each fails one API request, in order: `503` answers 503, `drop` closes the connection, `hang` never answers. */
+    interruptions: ("503" | "drop" | "hang")[];
     close(): Promise<void>;
 }
 
@@ -63,6 +80,7 @@ async function fakeServer(): Promise<Fake> {
     const calls: Call[] = [];
     const runs = new Map<string, Run>();
     const refusal: { message?: string } = {};
+    const interruptions: Fake["interruptions"] = [];
 
     const server = createServer(async (request, response) => {
         const chunks: Buffer[] = [];
@@ -94,6 +112,20 @@ async function fakeServer(): Promise<Fake> {
         const body = bytes.length > 0 ? JSON.parse(bytes.toString("utf8")) : undefined;
         const pathname = path.split("?")[0];
         calls.push({ method, path, body });
+        const interruption = interruptions.shift();
+
+        if (interruption === "503") {
+            response.writeHead(503).end("unavailable");
+            return;
+        }
+
+        if (interruption === "drop") {
+            response.destroy();
+            return;
+        }
+
+        if (interruption === "hang") return;
+
         const run = /^\/v1\/runs\/([^/]+)$/.exec(pathname);
         const summary = /^\/v1\/runs\/([^/]+)\/summary$/.exec(pathname);
         const job = /^\/v1\/runs\/([^/]+)\/jobs\/([^/]+)$/.exec(pathname);
@@ -161,6 +193,7 @@ async function fakeServer(): Promise<Fake> {
         calls,
         runs,
         refusal,
+        interruptions,
         close: () =>
             new Promise<void>((resolve) => {
                 server.closeAllConnections();
@@ -265,6 +298,7 @@ test("submit uploads only what the server lacks and posts each job with its tree
             puts.filter((path) => path.startsWith("/v1/blobs/")),
             [`/v1/blobs/sha256/${sha256("new")}`],
         );
+        assert.equal(fake.objects.get(`blobs/${sha256("new")}`)?.toString(), "new");
         assert.equal(puts.filter((path) => path.startsWith("/v1/trees/")).length, 1);
 
         const posted = fake.calls.find(
@@ -351,6 +385,125 @@ test("fetch writes a job's outputs into a new directory, and nothing through a s
     }
 });
 
+test("a failed fetch also removes the parent directories it created", async () => {
+    const fake = await fakeServer();
+    const server = new Server(fake.url);
+
+    try {
+        const output = storeOutputs(fake, { "out/result.txt": "done" });
+        fake.runs.set("run-1", {
+            id: "run-1",
+            label: "",
+            jobs: { build: { state: "succeeded", output_tree: output } },
+        });
+        fake.objects.delete(`blobs/${sha256("done")}`);
+
+        const root = scratch();
+        mkdirSync(join(root, "kept"));
+        writeFileSync(join(root, "kept/other"), "other");
+        await assert.rejects(fetchOutputs(server, "run-1", "build", join(root, "new/sub/fetched")), /HTTP 404/);
+        await assert.rejects(fetchOutputs(server, "run-1", "build", join(root, "kept/sub/fetched")), /HTTP 404/);
+        assert.deepEqual(readdirSync(root), ["kept"]);
+        assert.deepEqual(readdirSync(join(root, "kept")), ["other"]);
+    } finally {
+        await fake.close();
+    }
+});
+
+test("fetch refuses a tree with unsafe entries or one that does not match its digest, and writes nothing", async () => {
+    const fake = await fakeServer();
+    const server = new Server(fake.url);
+    const file = { type: "file", digest: sha256("x"), mode: 0o644, size: 1 } as const;
+    fake.objects.set(`blobs/${sha256("x")}`, Buffer.from("x"));
+    const cases: [TreeEntry[], RegExp][] = [
+        [[{ ...file, path: "../x" }], /plain names/],
+        [[{ ...file, path: "/etc/x" }], /absolute path/],
+        [[{ ...file, path: "x", mode: 0o777 }], /invalid file mode/],
+        [[{ type: "directory", path: "d", mode: 0o700 }], /invalid directory mode/],
+        [[{ ...file, path: "x", digest: "../../v1/runs" }], /invalid file digest/],
+        [[{ type: "symlink", path: "out/l", target: "../../x" }], /escapes the tree/],
+        [[{ type: "symlink", path: "l", target: "/etc/passwd" }], /absolute symlink/],
+        // Each link stays inside lexically, but a/l resolves through s to the parent of the destination.
+        [
+            [
+                { type: "directory", path: "a", mode: 0o755 },
+                { type: "symlink", path: "a/l", target: "../s/.." },
+                { type: "symlink", path: "s", target: "." },
+            ],
+            /escapes the tree/,
+        ],
+        [
+            [
+                { type: "symlink", path: "a", target: "b" },
+                { type: "symlink", path: "b", target: "a/x" },
+            ],
+            /too many levels of symlinks/,
+        ],
+    ];
+
+    try {
+        for (const [index, [entries, message]] of cases.entries()) {
+            const tree = encodeTree({ version: 1, entries });
+            fake.objects.set(`trees/${sha256(tree)}`, Buffer.from(tree));
+            const run = `run-${index}`;
+            fake.runs.set(run, {
+                id: run,
+                label: "",
+                jobs: { build: { state: "succeeded", output_tree: sha256(tree) } },
+            });
+            const dest = join(scratch(), "fetched");
+            await assert.rejects(fetchOutputs(server, run, "build", dest), message);
+            assert.equal(existsSync(dest), false, String(message));
+        }
+
+        const tree = encodeTree({ version: 1, entries: [{ ...file, path: "x" }] });
+        fake.objects.set(`trees/${sha256(tree)}`, Buffer.from(`${tree} `));
+        fake.runs.set("run-x", {
+            id: "run-x",
+            label: "",
+            jobs: { build: { state: "succeeded", output_tree: sha256(tree) } },
+        });
+        await assert.rejects(
+            fetchOutputs(server, "run-x", "build", join(scratch(), "fetched")),
+            /does not match its digest/,
+        );
+    } finally {
+        await fake.close();
+    }
+});
+
+test("fetch keeps a symlink that runs through another symlink and stays inside the tree", async () => {
+    const fake = await fakeServer();
+    const server = new Server(fake.url);
+    fake.objects.set(`blobs/${sha256("x")}`, Buffer.from("x"));
+    const tree = encodeTree({
+        version: 1,
+        entries: [
+            { type: "directory", path: "bin", mode: 0o755 },
+            { type: "symlink", path: "bin/x", target: "../current/bin/x" },
+            { type: "symlink", path: "current", target: "v1" },
+            { type: "directory", path: "v1", mode: 0o755 },
+            { type: "directory", path: "v1/bin", mode: 0o755 },
+            { type: "file", path: "v1/bin/x", digest: sha256("x"), mode: 0o755, size: 1 },
+        ],
+    });
+    fake.objects.set(`trees/${sha256(tree)}`, Buffer.from(tree));
+    fake.runs.set("run-1", {
+        id: "run-1",
+        label: "",
+        jobs: { build: { state: "succeeded", output_tree: sha256(tree) } },
+    });
+
+    try {
+        const dest = join(scratch(), "fetched");
+        await fetchOutputs(server, "run-1", "build", dest);
+        assert.equal(readlinkSync(join(dest, "bin/x")), "../current/bin/x");
+        assert.equal(readFileSync(join(dest, "bin/x"), "utf8"), "x");
+    } finally {
+        await fake.close();
+    }
+});
+
 test("concurrent fetches preserve the successful download into a shared destination", async () => {
     const fake = await fakeServer();
     const server = new Server(fake.url);
@@ -426,6 +579,19 @@ test("submit has the run checked before it uploads, and uploads nothing when ref
             fake.calls.filter((call) => call.method === "PUT" || (call.path === "/v1/runs" && !call.body?.dry_run)),
             [],
         );
+    } finally {
+        await fake.close();
+    }
+});
+
+test("submit refuses a job file with an unknown top-level field before it asks the server", async () => {
+    const fake = await fakeServer();
+    const file = jobFile(["src"]);
+    writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), lable: "typo" }));
+
+    try {
+        await assert.rejects(submit(new Server(fake.url), file, "", ignoreProgress), /unknown fields: lable/);
+        assert.deepEqual(fake.calls, []);
     } finally {
         await fake.close();
     }
@@ -555,32 +721,114 @@ test("waitForJob returns one job's record and whether it succeeded", async () =>
     }
 });
 
+/** `line <from>` to `line <to>`, one per line. */
+const numberedLines = (from: number, to: number) =>
+    Array.from({ length: to - from + 1 }, (_, index) => `line ${from + index}\n`).join("");
+
 test("follow caps live lines and adds the error and a failure tail", async () => {
     const fake = await fakeServer();
     const server = new Server(fake.url);
-    const log = `${Array.from({ length: 100 }, (_, index) => `line ${index}`).join("\n")}\n`;
+    const job: Run["jobs"][string] = { state: "running", log: numberedLines(0, 9) };
     const output: string[] = [];
-    fake.runs.set("run-1", { id: "run-1", label: "", jobs: { build: { state: "running", log } } });
+    fake.runs.set("run-1", { id: "run-1", label: "", jobs: { build: job } });
+
+    // The job moves on once follow has printed what it had: the log grows past the cap, then the job fails.
+    const write = (text: string) => {
+        output.push(text);
+
+        if (text === "line 9\n") job.log = numberedLines(0, 99);
+
+        if (text.startsWith("# log capped"))
+            Object.assign(job, { state: "failed", error: "boom", log: numberedLines(0, 119) });
+    };
 
     try {
-        const following = follow(server, "run-1", "build", 10, (text) => output.push(text));
+        assert.equal(await follow(server, "run-1", "build", 10, write), false);
+        assert.equal(
+            output.join(""),
+            "# build: running\n" +
+                numberedLines(0, 29) +
+                "# log capped at 30 lines; use the dashboard or curl for the rest\n" +
+                "# build: failed\n" +
+                "# error: boom\n" +
+                "# recent log:\n" +
+                numberedLines(90, 119),
+        );
+    } finally {
+        await fake.close();
+    }
+});
 
-        setTimeout(() => {
-            const run = fake.runs.get("run-1");
-            assert.ok(run);
-            const job = run.jobs.build;
-            job.state = "failed";
-            job.error = "boom";
-        }, 100);
+test("follow attached to a running job starts from its last lines", async () => {
+    const fake = await fakeServer();
+    const server = new Server(fake.url);
+    const job: Run["jobs"][string] = { state: "running", log: numberedLines(0, 99) };
+    const output: string[] = [];
+    fake.runs.set("run-1", { id: "run-1", label: "", jobs: { build: job } });
 
-        assert.equal(await following, false);
-        const text = output.join("");
-        assert.match(text, /# build: running/);
-        assert.match(text, /# log capped at 30 lines/);
-        assert.match(text, /# error: boom/);
-        assert.match(text, /# recent log:/);
-        assert.match(text, /line 99/);
-        assert.doesNotMatch(text, /# showing the last/);
+    const write = (text: string) => {
+        output.push(text);
+
+        if (text.startsWith("# showing the last")) job.state = "succeeded";
+    };
+
+    try {
+        assert.equal(await follow(server, "run-1", "build", 10, write), true);
+        assert.equal(
+            output.join(""),
+            "# build: running\n" +
+                numberedLines(70, 99) +
+                "# showing the last 30 log lines\n" +
+                "# build: succeeded\n" +
+                "# log capped at 30 lines; use the dashboard or curl for the rest\n",
+        );
+    } finally {
+        await fake.close();
+    }
+});
+
+test("follow of a finished job shows the last lines of its log and its error", async () => {
+    const fake = await fakeServer();
+    const server = new Server(fake.url);
+    const output: string[] = [];
+    fake.runs.set("run-1", {
+        id: "run-1",
+        label: "",
+        jobs: { build: { state: "failed", error: "boom", log: numberedLines(0, 99) } },
+    });
+
+    try {
+        assert.equal(await follow(server, "run-1", "build", 10, (text) => output.push(text)), false);
+        assert.equal(
+            output.join(""),
+            `# build: failed\n${numberedLines(70, 99)}# showing the last 30 log lines\n# error: boom\n`,
+        );
+    } finally {
+        await fake.close();
+    }
+});
+
+test("wait and follow repeat a read that failed with a network error or a 5xx answer, a few times", async () => {
+    const fake = await fakeServer();
+    const server = new Server(fake.url);
+    fake.runs.set("run-1", { id: "run-1", label: "", jobs: { build: { state: "succeeded", log: "done\n" } } });
+
+    try {
+        fake.interruptions.push("503", "drop");
+        assert.equal((await wait(server, "run-1", 10)).succeeded, true);
+        fake.interruptions.push("503", "drop");
+        assert.equal((await waitForJob(server, "run-1", "build", 10)).succeeded, true);
+        fake.interruptions.push("503", "drop");
+        assert.equal(await follow(server, "run-1", "build", 10, () => {}), true);
+
+        fake.interruptions.push("503", "503", "503", "503");
+        await assert.rejects(wait(server, "run-1", 10), /HTTP 503/);
+        assert.deepEqual(fake.interruptions, []);
+
+        // A missing run does not come back: no repeat.
+        fake.calls.length = 0;
+        await assert.rejects(wait(server, "run-2", 10), /HTTP 404/);
+        assert.equal(fake.calls.length, 1);
     } finally {
         await fake.close();
     }
@@ -617,7 +865,7 @@ test("runSummary leaves out logs and definitions", () => {
 
 test("follow prints a job's log and returns its exit status", async () => {
     const fake = await fakeServer();
-    const offload = fileURLToPath(new URL("./offload.ts", import.meta.url));
+    const offload = fileURLToPath(new URL("./offload.mts", import.meta.url));
 
     try {
         for (const [state, exitStatus] of [
@@ -658,7 +906,7 @@ test("follow prints a job's log and returns its exit status", async () => {
 
 test("wait prints one job's compact summary", async () => {
     const fake = await fakeServer();
-    const offload = fileURLToPath(new URL("./offload.ts", import.meta.url));
+    const offload = fileURLToPath(new URL("./offload.mts", import.meta.url));
     fake.runs.set("run-1", {
         id: "run-1",
         label: "example",
@@ -698,7 +946,7 @@ test("wait prints one job's compact summary", async () => {
 });
 
 test("the command line rejects missing and removed commands", () => {
-    const offload = fileURLToPath(new URL("./offload.ts", import.meta.url));
+    const offload = fileURLToPath(new URL("./offload.mts", import.meta.url));
 
     for (const args of [
         [],
@@ -711,12 +959,12 @@ test("the command line rejects missing and removed commands", () => {
             encoding: "utf8",
         });
         assert.equal(result.status, 2);
-        assert.match(result.stderr, /usage: offload\.ts/);
+        assert.match(result.stderr, /usage: offload\.mts/);
     }
 });
 
 test("the command line rejects malformed options as usage errors", () => {
-    const offload = fileURLToPath(new URL("./offload.ts", import.meta.url));
+    const offload = fileURLToPath(new URL("./offload.mts", import.meta.url));
 
     for (const args of [
         ["submit", "jobs.json", "--bogus"],
@@ -726,6 +974,115 @@ test("the command line rejects malformed options as usage errors", () => {
             encoding: "utf8",
         });
         assert.equal(result.status, 2, result.stderr);
-        assert.match(result.stderr, /usage: offload\.ts/);
+        assert.match(result.stderr, /usage: offload\.mts/);
+    }
+});
+
+const offload = fileURLToPath(new URL("./offload.mts", import.meta.url));
+
+/** Starts offload.mts against `url`; `done` gives its exit status and output. */
+function startOffload(args: string[], url: string, environment: NodeJS.ProcessEnv = {}) {
+    const child = spawn(process.execPath, ["--experimental-strip-types", offload, ...args], {
+        env: { ...process.env, TINYCI_URL: url, ...environment },
+        stdio: ["ignore", "pipe", "pipe"],
+    });
+    let stdout = "";
+    let stderr = "";
+
+    child.stdout.on("data", (chunk: Buffer) => {
+        stdout += chunk.toString();
+    });
+
+    child.stderr.on("data", (chunk: Buffer) => {
+        stderr += chunk.toString();
+    });
+
+    const done = once(child, "close").then(([status]) => ({ status: status as number | null, stdout, stderr }));
+    return { child, done };
+}
+
+test("the command line exits 0, 1 on a failed submit or fetch, 2 on an option the command does not take", async () => {
+    const fake = await fakeServer();
+
+    try {
+        const submitted = await startOffload(["submit", jobFile(["src"]), "--label", "try"], fake.url).done;
+        assert.equal(submitted.status, 0, submitted.stderr);
+        assert.equal(JSON.parse(submitted.stdout).run_id, "run-1");
+
+        const unknown = jobFile(["src"]);
+        writeFileSync(unknown, JSON.stringify({ ...JSON.parse(readFileSync(unknown, "utf8")), lable: "typo" }));
+        const refused = await startOffload(["submit", unknown], fake.url).done;
+        assert.equal(refused.status, 1);
+        assert.match(refused.stderr, /unknown fields: lable/);
+
+        const missing = await startOffload(["submit", join(scratch(), "nope.json")], fake.url).done;
+        assert.equal(missing.status, 1);
+        assert.match(missing.stderr, /ENOENT/);
+
+        fake.runs.set("run-1", {
+            id: "run-1",
+            label: "",
+            jobs: { build: { state: "succeeded", output_tree: storeOutputs(fake, { "out/a": "a" }) } },
+        });
+        const dest = join(scratch(), "fetched");
+        const fetched = await startOffload(["fetch", "run-1", "build", dest], fake.url).done;
+        assert.equal(fetched.status, 0, fetched.stderr);
+        assert.deepEqual(JSON.parse(fetched.stdout), { dest, files: 1 });
+        const again = await startOffload(["fetch", "run-1", "build", dest], fake.url).done;
+        assert.equal(again.status, 1);
+        assert.match(again.stderr, /exists already/);
+
+        for (const args of [
+            ["wait", "run-1", "--label", "x"],
+            ["follow", "run-1", "build", "--label", "x"],
+            ["fetch", "run-1", "build", join(scratch(), "fetched"), "--label", "x"],
+            ["fetch", "run-1", "build"],
+        ]) {
+            const result = await startOffload(args, fake.url).done;
+            assert.equal(result.status, 2, args.join(" "));
+            assert.match(result.stderr, /usage: offload\.mts/, args.join(" "));
+        }
+    } finally {
+        await fake.close();
+    }
+});
+
+test("a network error exits 1 and names its cause", async () => {
+    // A port that was free a moment ago refuses connections.
+    const probe = createTcpServer().listen(0, "127.0.0.1");
+    await once(probe, "listening");
+    const { port } = probe.address() as AddressInfo;
+    probe.close();
+    await once(probe, "close");
+
+    const result = await startOffload(["submit", jobFile(["src"])], `http://127.0.0.1:${port}`).done;
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /fetch failed: connect ECONNREFUSED/);
+});
+
+test("an interrupted submit removes its copies of the inputs and exits 128 plus the signal", async () => {
+    const fake = await fakeServer();
+
+    try {
+        for (const [signal, expected] of [
+            ["SIGINT", 130],
+            ["SIGTERM", 143],
+        ] as const) {
+            const temporary = scratch();
+            fake.calls.length = 0;
+            fake.interruptions.push("hang");
+            const { child, done } = startOffload(["submit", jobFile(["src"])], fake.url, { TMPDIR: temporary });
+
+            // The dry run comes after the store is made; it never gets an answer.
+            while (!fake.calls.some((call) => call.body?.dry_run === true)) await sleep(10);
+
+            assert.equal(readdirSync(temporary).length, 1);
+            child.kill(signal);
+            const result = await done;
+            assert.equal(result.status, expected, result.stderr);
+            assert.deepEqual(readdirSync(temporary), []);
+        }
+    } finally {
+        await fake.close();
     }
 });

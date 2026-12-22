@@ -1,0 +1,45 @@
+# Shared agent-hooks for Mistral Vibe: plan approval, rule injection and
+# skill-load enforcement through the bridge, deployed by Home Manager from
+# dotfiles/agents/.agents/clients/vibe/hooks.toml. The bridge prints nothing when
+# a check passes, so Vibe's own permission prompts are preserved; strict on
+# pre_tool makes a broken bridge deny the call instead of letting it through.
+# pre_agent and post_agent match only the main session, never a sub-agent.
+
+[[hooks]]
+name = "agent-hooks-session"
+type = "session_start"
+command = "node --experimental-strip-types ~/.agents/clients/vibe/bridge.mts session_start"
+timeout = 60.0
+
+[[hooks]]
+name = "agent-hooks-turn"
+type = "pre_agent"
+match = "main"
+command = "node --experimental-strip-types ~/.agents/clients/vibe/bridge.mts pre_agent"
+timeout = 60.0
+
+[[hooks]]
+name = "agent-hooks-pre-tool"
+type = "pre_tool"
+strict = true
+command = "node --experimental-strip-types ~/.agents/clients/vibe/bridge.mts pre_tool"
+timeout = 60.0
+
+[[hooks]]
+name = "agent-hooks-post-tool"
+type = "post_tool"
+command = "node --experimental-strip-types ~/.agents/clients/vibe/bridge.mts post_tool"
+timeout = 60.0
+
+[[hooks]]
+name = "agent-hooks-stop"
+type = "post_agent"
+match = "main"
+command = "node --experimental-strip-types ~/.agents/clients/vibe/bridge.mts post_agent"
+timeout = 60.0
+
+[[hooks]]
+name = "agent-hooks-end"
+type = "session_end"
+command = "node --experimental-strip-types ~/.agents/clients/vibe/bridge.mts session_end"
+timeout = 10.0

@@ -1,8 +1,17 @@
 # Agents
 
 Global instructions for every repository. A repository's own instructions file (CLAUDE.md for Claude Code, AGENTS.md for
-Codex and OpenCode) is loaded after this file and wins where it conflicts with this file or with a rule from
+the other clients) is loaded after this file and wins where it conflicts with this file or with a rule from
 `~/.agents/rules`.
+
+## Shell
+
+Read `~/.bashrc` before doing anything else. The shell that runs your commands may load it, so its options, aliases and
+functions can change what a command does.
+
+In scripts and commands, quote every expansion (`"$var"`, `"$(cmd)"`) and guard a variable in a destructive path with
+`${var:?}`: `rm -rf "$dir/x"` with an empty `dir` deletes `/x`, while `rm -rf "${dir:?}/x"` stops with an error. Scripts
+run with `set -u`, so an unset variable is an error too.
 
 ## Etiquette
 
@@ -15,24 +24,25 @@ Codex and OpenCode) is loaded after this file and wins where it conflicts with t
 Never start writing code right away: plan first and implement only when I agreed. Hooks in `~/.agents/hooks/gate`
 enforce this for every client. Work with them from your first tool call:
 
-- Always allowed: reading files, read-only shell commands, writing any `PLAN.md`, and writing under `~/.claude`,
-  `~/.codex`, `~/.agents`, `~/.config/opencode`, `~/.local/share/opencode`, `~/tmp` and `/tmp`.
-- A shell command is read-only only if every command in it is on the allowlist in `~/.agents/hooks/shell-policy.ts`, for
-  example `ls`, `cat`, `head`, `tail`, `grep`, `rg`, `find` without `-exec`/`-delete`, `sed -n 'N,Mp'`, `jq`, `diff`,
-  `wc`, `which` and `git status|diff|log|show|ls-files|ls-tree|rev-parse`. `$`, backticks, `\` outside quotes, `<`, `(`
-  and any redirection other than to `/dev/null` or `2>&1` make the whole command gated.
+- Always allowed: reading files, read-only shell commands, writing or deleting any `PLAN.md`, and writing under your
+  client's own memory and state directories (`~/.claude/projects` for Claude Code, `~/.local/share/opencode` for
+  OpenCode, `~/.local/share/muse` for Muse Code; Codex and Vibe have none), then `~/.agents`, `~/tmp` and `/tmp`. A
+  client's configuration can switch the hooks off, so it needs a plan, as do another client's directories.
+- A shell command is read-only only if `~/.agents/hooks/shell-policy.mts` accepts it; read that file to know which
+  commands and arguments are free.
 - Everything else needs an approved plan: creating or editing any other file, and every other shell command (builds,
   tests, formatters, `nvim`), even one that only reads.
 - To get approval, write `PLAN.md` at the root of the repository you will change (a file is governed by the nearest
-  `PLAN.md` at or above it inside its repository), end your turn with the complete `PLAN.md` text in your final message
-  (verbatim; only whitespace may differ), and wait. Only a reply of exactly `ok` approves; "yes", "go" or "fix #2" do
-  not, and an `ok` sent before the plan was shown approves nothing.
+  non-empty `PLAN.md` at or above it inside its repository), end your turn with the complete `PLAN.md` text in your
+  final message (verbatim; only whitespace may differ), and wait. Only a reply of exactly `ok` approves; "yes", "go" or
+  "fix #2" do not, and an `ok` sent before the plan was shown approves nothing.
 - Approval covers edits to the files listed under `## Changes` and any shell command, until the next human message that
-  is not exactly `ok`. A later `ok` resumes the same plan if it is unchanged.
+  is not exactly `ok`, a new, resumed or cleared session, or an interruption. A later `ok` resumes the same plan if it
+  is unchanged.
 - A file inside a linked git worktree is judged at the same path in its main checkout, so one plan covers the
   repository's worktrees.
-- Sub-agents that run in your session share your approval, as Claude Code's do. Sub-agents that run as sessions of
-  their own, as OpenCode's do, need an approval of their own.
+- Sub-agents share your approval, as Claude Code's, OpenCode's, Vibe's and Muse Code's do: what they change counts as
+  yours, within your current turn.
 - Changing `PLAN.md` withdraws approval: show the new version in full and wait for a new `ok`. To touch a file the plan
   does not list, add it to the plan first. Deleting `PLAN.md` closes the plan.
 - Once every check under `## Verify` that you run has passed, delete `PLAN.md`. A plan is a working artifact: it is
@@ -62,12 +72,27 @@ enforce this for every client. Work with them from your first tool call:
 ## Rules
 
 `~/.agents/rules/*.md` hold the knowledge for a language or tool. Hooks in `~/.agents/hooks/rules` add a rule to your
-context after you write or read a path its `when:` globs match (reading through `cat`, `head`, `tail` or `sed -n`
-counts), and after a shell command that runs a program its `commands:` names. Follow them.
+context after a file tool or patch writes, or you read, a path its `when:` globs match (reading through `cat`, `head`,
+`tail` or `sed -n` counts in a read-only command), and after a shell command that runs a program its `commands:` names.
+Follow them.
 
-- Each agent is shown each rule once per session, and again after compaction.
-- Before writing a kind of file you have not read or written yet, read the rules whose `when:` matches it: the hook
-  adds them only after the first matching event.
+- Each agent is shown each rule once per session, and again after a compaction the client reports. Vibe auto-compaction
+  and OpenCode compaction currently do not reset hook state; after either, reread applicable rules and SKILL.md files
+  explicitly.
+- Before writing a kind of file you have not read or written yet, read the rules whose `when:` matches it: the hook adds
+  them only after the first matching event.
+
+## Skills
+
+The available skills are listed in your system prompt, each with a description of when it applies. Before starting a
+task, load every skill whose description matches it, through the client's skill tool, and follow its instructions. Load
+a skill before the work it governs, not after being told.
+
+- Each agent loads for itself: a sub-agent starts from a fresh context.
+- Skill loads reset after a compaction the client reports, as rules do (see Rules for the compactions that report none).
+- Direct `node` calls to `~/.agents/skills/<name>/scripts/` stay blocked until that agent loaded `<name>`; the skills
+  hook enforces that limited case.
+- Loads are keyed by name. Other roots, runners, relative paths, and same-name shadowing are outside the hook's scope.
 
 ## Think before coding
 

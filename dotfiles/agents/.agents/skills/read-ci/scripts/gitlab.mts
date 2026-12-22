@@ -1,13 +1,13 @@
 /** The command line of the read-ci skill: a read-only GitLab API client; see SKILL.md next to it. */
-import { realpathSync } from "node:fs";
 import type { Writable } from "node:stream";
-import { pathToFileURL } from "node:url";
+import { setTimeout as sleep } from "node:timers/promises";
 import { parseArgs } from "node:util";
 
-const usage = `usage: gitlab.ts <command> ...
+const usage = `usage: gitlab.mts <command> ...
   pipelines <project> [--ref REF] [--limit N]   the newest pipelines (N from 1 to 100, default 20)
   jobs <project> <pipeline>                     a pipeline's jobs with their run and queue times
   log <project> <job>                           a job's log without colors, sections as lines
+  wait <project> <pipeline>                     polls until the pipeline finished, prints it, exits 1 unless it succeeded
 <project> is a path like tinywdf/tinywdf or a numeric id. The server is $GITLAB_URL, http://gitlab.home.arpa
 by default; the token is $GITLAB_READ_TOKEN, from ~/.env.`;
 
@@ -15,12 +15,21 @@ export interface Io {
     stdout: Writable;
     stderr: Writable;
     env: Record<string, string | undefined>;
+    /** Waits between two polls of `wait`; tests inject theirs. */
+    sleep?: (milliseconds: number) => Promise<unknown>;
 }
 
 class UsageError extends Error {}
 
-/** A GitLab answer outside 2xx, or no token to ask with. */
-export class GitLabError extends Error {}
+/** A GitLab answer outside 2xx with its status, or no token to ask with (status 0). */
+export class GitLabError extends Error {
+    readonly status: number;
+
+    constructor(message: string, status = 0) {
+        super(message);
+        this.status = status;
+    }
+}
 
 const pipelineFields = ["id", "status", "ref", "sha", "source", "created_at", "updated_at"];
 const jobFields = [
@@ -34,6 +43,12 @@ const jobFields = [
     "queued_duration",
     "failure_reason",
 ];
+
+/** Pipeline states that no longer change on their own: `manual` waits for a person. */
+const finishedStatuses = ["success", "failed", "canceled", "skipped", "manual"];
+const pollMilliseconds = 10_000;
+/** Failed polls in a row that `wait` repeats before it gives up. */
+const pollRetries = 3;
 
 function pick(value: Record<string, unknown>, fields: string[]): Record<string, unknown> {
     return Object.fromEntries(fields.map((field) => [field, value[field] ?? null]));
@@ -72,7 +87,10 @@ export class GitLab {
     }
 
     private async get(path: string): Promise<Response> {
-        const response = await fetch(`${this.base}/api/v4${path}`, { headers: { "PRIVATE-TOKEN": this.token } });
+        // fetch drops Authorization on a redirect to another origin; it would forward PRIVATE-TOKEN.
+        const response = await fetch(`${this.base}/api/v4${path}`, {
+            headers: { Authorization: `Bearer ${this.token}` },
+        });
 
         if (response.ok) {
             return response;
@@ -88,6 +106,7 @@ export class GitLab {
 
         throw new GitLabError(
             `GitLab answered ${response.status}: ${typeof message === "string" ? message : JSON.stringify(message)}`,
+            response.status,
         );
     }
 
@@ -106,13 +125,54 @@ export class GitLab {
         return this.list(`${GitLab.project(project)}/pipelines?${search}`, pipelineFields);
     }
 
-    jobs(project: string, pipeline: string): Promise<Record<string, unknown>[]> {
-        return this.list(`${GitLab.project(project)}/pipelines/${pipeline}/jobs?per_page=100`, jobFields);
+    async pipeline(project: string, pipeline: string): Promise<Record<string, unknown>> {
+        const response = await this.get(`${GitLab.project(project)}/pipelines/${pipeline}`);
+        return pick((await response.json()) as Record<string, unknown>, pipelineFields);
+    }
+
+    /** Every job of a pipeline, read 100 a page until a page comes back short or `x-next-page` is empty. */
+    async jobs(project: string, pipeline: string): Promise<Record<string, unknown>[]> {
+        const jobs: Record<string, unknown>[] = [];
+
+        for (let page = 1; ; page += 1) {
+            const response = await this.get(
+                `${GitLab.project(project)}/pipelines/${pipeline}/jobs?per_page=100&page=${page}`,
+            );
+            const batch = (await response.json()) as Record<string, unknown>[];
+            jobs.push(...batch.map((job) => pick(job, jobFields)));
+
+            if (batch.length < 100 || response.headers.get("x-next-page") === "") return jobs;
+        }
     }
 
     async log(project: string, job: string): Promise<string> {
         return readable(await (await this.get(`${GitLab.project(project)}/jobs/${job}/trace`)).text());
     }
+}
+
+/** `read`, repeated after `pause` while it fails with a network error or a 5xx answer, at most `pollRetries` times. */
+async function retried<T>(read: () => Promise<T>, pause: () => Promise<unknown>): Promise<T> {
+    for (let retry = 0; ; retry += 1) {
+        try {
+            return await read();
+        } catch (error) {
+            const transient = error instanceof GitLabError ? error.status >= 500 : error instanceof TypeError;
+
+            if (retry >= pollRetries || !transient) throw error;
+
+            await pause();
+        }
+    }
+}
+
+/** An error's message followed by its causes', so a network failure names its reason, not only "fetch failed". */
+function describe(error: unknown): string {
+    if (!(error instanceof Error)) return String(error);
+
+    // A connection that fails for every address of a host is an AggregateError without a message of its own.
+    const message =
+        error instanceof AggregateError && !error.message ? error.errors.map(describe).join("; ") : error.message;
+    return error.cause === undefined ? message : `${message}: ${describe(error.cause)}`;
 }
 
 function argumentsOf(values: string[], count: number): string[] {
@@ -198,6 +258,21 @@ export async function run(argv: string[], io: Io): Promise<number> {
                 io.stdout.write(await gitlab().log(project, jobId));
                 return 0;
             }
+            case "wait": {
+                const [project, pipeline] = argumentsOf(rest, 2);
+                const pipelineId = idOf(pipeline);
+                const client = gitlab();
+                const pause = () => (io.sleep ?? sleep)(pollMilliseconds);
+                let current = await retried(() => client.pipeline(project, pipelineId), pause);
+
+                while (!finishedStatuses.includes(String(current.status))) {
+                    await pause();
+                    current = await retried(() => client.pipeline(project, pipelineId), pause);
+                }
+
+                print(current);
+                return current.status === "success" ? 0 : 1;
+            }
             default:
                 throw new UsageError(usage);
         }
@@ -207,14 +282,14 @@ export async function run(argv: string[], io: Io): Promise<number> {
             return 2;
         }
 
-        io.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
+        io.stderr.write(`${describe(error)}\n`);
         return 1;
     }
 }
 
-// Run as a command, not imported by the tests: compared by real path, since
-// home-manager links the skill into ~/.agents from the Nix store.
-if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
+// Run as a command, not imported by the tests; import.meta.main also holds
+// through the link home-manager puts in ~/.agents.
+if (import.meta.main) {
     process.exitCode = await run(process.argv.slice(2), {
         stdout: process.stdout,
         stderr: process.stderr,

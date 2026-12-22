@@ -1,5 +1,5 @@
 {
   "$schema": "https://opencode.ai/config.json",
-  "plugin": ["@AGENTS_DIR@/clients/opencode/plugin.ts"],
+  "plugin": ["@AGENTS_DIR@/clients/opencode/plugin.mts"],
   "lsp": true
 }

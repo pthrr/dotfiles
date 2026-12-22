@@ -14,6 +14,7 @@ import {
     readdirSync,
     readFileSync,
     readlinkSync,
+    rmdirSync,
     rmSync,
     statSync,
     symlinkSync,
@@ -69,15 +70,12 @@ export interface Run {
 }
 
 /** A job without its definition or log, as the run summary reports it. */
-export interface JobSummary {
-    state: string;
-    cache_hit?: boolean;
-    error?: string;
-    output_tree?: string;
-}
+export type JobSummary = Pick<JobRecord, "state" | "cache_hit" | "error" | "output_tree">;
 
 /** Job states after which nothing more happens until someone retries. */
 const finishedStates = new Set(["succeeded", "failed", "cancelled"]);
+/** Failed reads in a row that `wait` and `follow` repeat before they give up. */
+const pollRetries = 3;
 
 /** The server's largest blob: one input or output file, in bytes. */
 export const maxBlobSize = 1024 * 1024 * 1024;
@@ -177,6 +175,44 @@ export function encodeTree(tree: Tree): string {
     });
 }
 
+/**
+ * Where `target`, read in `directory`, leads once every symlink of the tree on
+ * the way is followed, as components below the tree's root. Throws when it
+ * leaves the tree: a `..` after another symlink leaves that symlink's target,
+ * not its directory, which the lexical check of `validateSymlink` cannot see.
+ */
+function resolveInTree(
+    directory: string[],
+    target: string,
+    links: Map<string, string>,
+    origin: string,
+    hops = 0,
+): string[] {
+    if (hops > 40) throw new Error(`too many levels of symlinks: ${origin}`);
+
+    const walked = [...directory];
+
+    for (const step of components(target)) {
+        if (step === ".") continue;
+
+        if (step === "..") {
+            if (!walked.length) throw new Error(`symlink escapes the tree: ${origin}`);
+
+            walked.pop();
+            continue;
+        }
+
+        walked.push(step);
+        const link = links.get(walked.join("/"));
+
+        if (link !== undefined) {
+            walked.splice(0, walked.length, ...resolveInTree(walked.slice(0, -1), link, links, origin, hops + 1));
+        }
+    }
+
+    return walked;
+}
+
 /** A tree manifest from the server, with every entry checked. */
 function decodeTree(bytes: Buffer): Tree {
     const tree = JSON.parse(bytes.toString("utf8")) as Tree;
@@ -188,12 +224,28 @@ function decodeTree(bytes: Buffer): Tree {
 
         if (entry.type === "file") {
             if (entry.mode !== 0o644 && entry.mode !== 0o755) throw new Error(`invalid file mode: ${entry.path}`);
+
+            // The digest goes into a URL.
+            if (!/^[0-9a-f]{64}$/.test(entry.digest)) throw new Error(`invalid file digest: ${entry.path}`);
         } else if (entry.type === "directory") {
             if (entry.mode !== 0o755) throw new Error(`invalid directory mode: ${entry.path}`);
         } else if (entry.type === "symlink") {
             validateSymlink(entry.path, entry.target);
         } else {
             throw new Error(`invalid tree entry: ${entry.path}`);
+        }
+    }
+
+    const links = new Map(
+        tree.entries.flatMap((entry) =>
+            entry.type === "symlink" ? [[components(entry.path).join("/"), entry.target] as const] : [],
+        ),
+    );
+
+    for (const entry of tree.entries) {
+        if (entry.type === "symlink") {
+            const origin = `${entry.path} -> ${entry.target}`;
+            resolveInTree(components(entry.path).slice(0, -1), entry.target, links, origin);
         }
     }
 
@@ -297,6 +349,16 @@ export function buildTree(
     return { digest: sha256(bytes), bytes, tree };
 }
 
+/** A TinyCI answer outside 2xx, with its status. */
+class HttpError extends Error {
+    readonly status: number;
+
+    constructor(message: string, status: number) {
+        super(message);
+        this.status = status;
+    }
+}
+
 /** TinyCI's HTTP API. */
 export class Server {
     readonly url: string;
@@ -311,12 +373,15 @@ export class Server {
         const response = await fetch(this.url + path, {
             method,
             headers: body === undefined || raw ? {} : { "content-type": "application/json" },
-            body: body === undefined ? undefined : raw ? new Uint8Array(body) : JSON.stringify(body),
+            body: body === undefined ? undefined : raw ? body : JSON.stringify(body),
         });
 
         if (!response.ok) {
             const detail = await response.text().catch(() => "");
-            throw new Error(`${method} ${path}: HTTP ${response.status}${detail ? ` ${detail}` : ""}`);
+            throw new HttpError(
+                `${method} ${path}: HTTP ${response.status}${detail ? ` ${detail}` : ""}`,
+                response.status,
+            );
         }
 
         return response;
@@ -358,6 +423,10 @@ function parseJobFile(text: string): JobFile {
     const file = JSON.parse(text) as JobFile;
 
     if (file?.version !== 1) throw new Error("the job file must have version 1");
+
+    const unknown = Object.keys(file).filter((field) => field !== "version" && field !== "jobs");
+
+    if (unknown.length > 0) throw new Error(`the job file has unknown fields: ${unknown.join(", ")}`);
 
     if (!file.jobs || typeof file.jobs !== "object") throw new Error("the job file has no jobs");
 
@@ -411,6 +480,13 @@ export async function submit(
     const file = parseJobFile(readFileSync(jobFile, "utf8"));
     const base = dirname(resolve(jobFile));
     const store = new Store();
+    // A signal ends the process without running `finally`, so the store's copies of the inputs go here.
+    const interrupted = (signal: NodeJS.Signals) => {
+        store.remove();
+        process.exit(signal === "SIGINT" ? 130 : 143);
+    };
+    process.on("SIGINT", interrupted);
+    process.on("SIGTERM", interrupted);
 
     try {
         // Check fields, dependencies and limits before hashing local inputs.
@@ -481,22 +557,50 @@ export async function submit(
         const { run_id } = await server.json<{ run_id: string }>("POST", "/v1/runs", { jobs, label });
         return { run_id, dashboard: `${server.url}/` };
     } finally {
+        process.off("SIGINT", interrupted);
+        process.off("SIGTERM", interrupted);
         store.remove();
+    }
+}
+
+/**
+ * `read`, repeated after `intervalMs` while it fails with a network error or a
+ * 5xx answer, at most `pollRetries` times.
+ */
+async function retried<T>(read: () => Promise<T>, intervalMs: number): Promise<T> {
+    for (let retry = 0; ; retry += 1) {
+        try {
+            return await read();
+        } catch (error) {
+            const transient = error instanceof HttpError ? error.status >= 500 : error instanceof TypeError;
+
+            if (retry >= pollRetries || !transient) throw error;
+
+            await sleep(intervalMs);
+        }
+    }
+}
+
+/** Reads until `finished` accepts what it read, waiting `intervalMs` between reads. */
+async function poll<T>(read: () => Promise<T>, finished: (value: T) => boolean, intervalMs: number): Promise<T> {
+    for (;;) {
+        const value = await retried(read, intervalMs);
+
+        if (finished(value)) return value;
+
+        await sleep(intervalMs);
     }
 }
 
 /** Polls until every job of `run` has finished; it succeeded if they all did. */
 export async function wait(server: Server, run: string, intervalMs = 5000): Promise<{ run: Run; succeeded: boolean }> {
-    for (;;) {
-        const current = await server.json<Run>("GET", `${runPath(run)}/summary`);
-        const states = Object.values(current.jobs).map((job) => job.state);
-
-        if (states.every((state) => finishedStates.has(state))) {
-            return { run: current, succeeded: states.every((state) => state === "succeeded") };
-        }
-
-        await sleep(intervalMs);
-    }
+    const states = (value: Run) => Object.values(value.jobs).map((job) => job.state);
+    const current = await poll(
+        () => server.json<Run>("GET", `${runPath(run)}/summary`),
+        (value) => states(value).every((state) => finishedStates.has(state)),
+        intervalMs,
+    );
+    return { run: current, succeeded: states(current).every((state) => state === "succeeded") };
 }
 
 /** Polls one job until it finishes; it succeeded if it did. */
@@ -506,15 +610,12 @@ export async function waitForJob(
     job: string,
     intervalMs = 5000,
 ): Promise<{ job: JobRecord; succeeded: boolean }> {
-    for (;;) {
-        const record = await jobRecord(server, run, job, false);
-
-        if (finishedStates.has(record.state)) {
-            return { job: record, succeeded: record.state === "succeeded" };
-        }
-
-        await sleep(intervalMs);
-    }
+    const record = await poll(
+        () => jobRecord(server, run, job, false),
+        (value) => finishedStates.has(value.state),
+        intervalMs,
+    );
+    return { job: record, succeeded: record.state === "succeeded" };
 }
 
 /** A job without its definition or log, for the CLI's `wait` output. */
@@ -537,19 +638,8 @@ export function runSummary(run: Run): { id: string; label: string; jobs: Record<
 }
 
 async function jobRecord(server: Server, run: string, job: string, logs = true): Promise<JobRecord> {
-    if (!logs) {
-        const record = (await server.json<Run>("GET", `${runPath(run)}/summary`)).jobs[job];
-
-        if (record === undefined) throw new Error(`run ${run} has no job ${job}`);
-
-        return record;
-    }
-
-    const record = await server.json<JobRecord>("GET", `${runPath(run)}/jobs/${encodeURIComponent(job)}`);
-
-    if (record === undefined) throw new Error(`run ${run} has no job ${job}`);
-
-    return record;
+    const query = logs ? "" : "?logs=0";
+    return server.json<JobRecord>("GET", `${runPath(run)}/jobs/${encodeURIComponent(job)}${query}`);
 }
 
 /** How many of the previous lines must recur to mark where the new ones start. */
@@ -592,8 +682,8 @@ const maxFailureLines = 30;
 const maxSuccessLines = 8;
 /** The longest log line `follow` keeps, in characters. */
 const maxLineLength = 400;
-// biome-ignore lint/suspicious/noControlCharactersInRegex: an ANSI escape sequence starts with the ESC control character this matches.
-const ansi = /\x1b\[[0-?]*[ -/]*[@-~]/g;
+const escapeCharacter = String.fromCharCode(27);
+const ansi = new RegExp(`${escapeCharacter}\\[[0-?]*[ -/]*[@-~]`, "g");
 
 /** One log line without ANSI, the last carriage-return redraw, or excess length. */
 function compactLine(line: string): string {
@@ -654,7 +744,7 @@ export async function follow(
     };
 
     for (;;) {
-        const record = await jobRecord(server, run, job);
+        const record = await retried(() => jobRecord(server, run, job), intervalMs);
         const lines = logLines(record.log);
         const compact = compactLines(lines);
         const finished = finishedStates.has(record.state);
@@ -664,7 +754,8 @@ export async function follow(
             lastState = record.state;
         }
 
-        if (!polled && finished) {
+        // Attached to a job that has run a while, or has ended, start from its last lines.
+        if (!polled) {
             const shown = compact.slice(-maxFollowLines);
             emitLog(shown);
 
@@ -719,6 +810,21 @@ function makeDirectory(path: string): void {
     chmodSync(path, 0o755);
 }
 
+/** Removes `directory` and its parents up to `created`, as far as they are empty. */
+function removeEmptyParents(directory: string, created: string): void {
+    const last = resolve(created);
+
+    for (let current = resolve(directory); ; current = dirname(current)) {
+        try {
+            rmdirSync(current);
+        } catch {
+            return;
+        }
+
+        if (current === last) return;
+    }
+}
+
 /**
  * Writes the outputs `job` ended with into `dest`, which must not exist yet:
  * all of them, or only those equal to or below one of `paths`.
@@ -751,7 +857,7 @@ export async function fetchOutputs(
             ? tree.entries
             : tree.entries.filter((entry) => selected.some((path) => within(entry, path)));
     let files = 0;
-    mkdirSync(dirname(dest), { recursive: true, mode: 0o755 });
+    const createdParent = mkdirSync(dirname(dest), { recursive: true, mode: 0o755 });
     // Claim the destination exclusively before entering cleanup handling.
     mkdirSync(dest, { mode: 0o755 });
 
@@ -777,6 +883,9 @@ export async function fetchOutputs(
         }
     } catch (error) {
         rmSync(dest, { recursive: true, force: true });
+
+        if (createdParent !== undefined) removeEmptyParents(dirname(dest), createdParent);
+
         throw error;
     }
 

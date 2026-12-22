@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Exercise the stateless policy that gate.ts runs for every client.
+# Exercise the stateless policy that gate.mts runs for every client.
 set -uo pipefail
 
 S="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/write-gate.sh"
@@ -83,6 +83,42 @@ printf '%s' "${PLAN/result/result, cached}" >PLAN.md
 chk "changed plan requires a new approval" 2 "$(W "$work/src/file.rs")"
 printf '%s' "$PLAN" >PLAN.md
 
+# Approve a plan text, then try a write it lists: 0 when the plan is usable.
+V() {
+    printf '%s' "$1" >PLAN.md
+    proposal=$(jq -cn --arg p "$work/PLAN.md" --arg h "$(sha256sum PLAN.md | cut -d' ' -f1)" \
+        '{id:"version-3",path:$p,hash:$h,shown:true,approved:true}')
+    W "$work/${2:-src/file.rs}"
+}
+# The plan with one piece of its text replaced.
+swap() { printf '%s' "${PLAN/"$1"/"$2"}"; }
+
+chk "a usable plan allows its listed write" 0 "$(V "$PLAN")"
+chk "a plan needs a # title line" 2 "$(V "$(swap '# Example' '')")"
+chk "a # line without text is no title" 2 "$(V "$(swap '# Example' '#')")"
+chk "blanks after the last word are no word" 2 \
+    "$(V "$(swap 'add the function and exercise its expected behavior' 'one two three four   ')")"
+chk "a plan needs every section" 2 "$(V "${PLAN%%## Verify*}")"
+chk "a section needs a body" 2 "$(V "${PLAN%%Run the checks*}")"
+chk "a bullet must start with a backticked path" 2 "$(V "$(swap '`src/`' 'src/')")"
+chk "./ names no file" 2 "$(V "$(swap '`src/`' '`./`')")"
+chk "../ lies outside the plan's tree" 2 "$(V "$(swap '`src/`' '`../`')")"
+chk "a relative entry outside the tree is denied" 2 \
+    "$(V "$(swap '`new/deep/file.rs`' '`../elsewhere/file.rs`')")"
+chk "an absolute entry inside the tree is listed" 0 "$(V "$(swap '`src/`' "\`$work/src/\`")")"
+chk "an absolute entry outside the tree is denied" 2 "$(V "$(swap '`new/deep/file.rs`' '`/etc/hosts`')")"
+fenced=$(swap '- `new/deep' $'```sh\n# a comment in a snippet\n```\n- `new/deep')
+chk "a fenced # comment does not end ## Changes" 0 "$(V "$fenced" new/deep/file.rs)"
+printf '%s' "$PLAN" >PLAN.md
+
+# Coreutils prefixes a backslash to the hash of a file whose name holds one.
+slash=$work/back\\slash
+mkdir -p "$slash"
+printf '%s' "$PLAN" >"$slash/PLAN.md"
+proposal=$(jq --arg p "$slash/PLAN.md" '.path=$p' <<<"$saved")
+chk "a plan whose path holds a backslash can be approved" 0 "$(W "$slash/src/file.rs")"
+proposal=$saved
+
 # A linked worktree is judged at the same path in its main checkout.
 repo=$work/repo
 unit=$repo/.worktrees/unit
@@ -104,11 +140,12 @@ proposal=$saved
 
 prompt='please explain'
 
+# gate.mts frees and records a PLAN.md itself; here it is a file like any other.
 for path in "$work/PLAN.md" "$work/new/PLAN.md"; do
-    chk "free target: $path" 0 "$(W "$path")"
+    chk "a PLAN.md is not free here: $path" 2 "$(W "$path")"
 done
 
-for directory in /tmp "$HOME/tmp" "$HOME/.claude"; do
+for directory in /tmp "$HOME/tmp" "$HOME/.agent-client"; do
     chk "shell cwd grants no exemption: $directory" 2 "$(W "$directory/.shell-command" Bash)"
 done
 

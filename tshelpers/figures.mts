@@ -29,22 +29,24 @@ const figures = new Map<string, string>(); // name -> latest message, for late j
 let server: http.Server | undefined;
 
 function serve(): http.Server {
-    return http.createServer((request, response) => {
-        if (request.url === "/events") {
-            response.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-cache" });
-            response.write("retry: 300\n\n"); // reconnect 300 ms after a --watch restart
+    return http
+        .createServer((request, response) => {
+            if (request.url === "/events") {
+                response.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-cache" });
+                response.write("retry: 300\n\n"); // reconnect 300 ms after a --watch restart
 
-            for (const message of figures.values()) {
-                response.write(message);
+                for (const message of figures.values()) {
+                    response.write(message);
+                }
+
+                clients.add(response);
+                request.on("close", () => clients.delete(response));
+                return;
             }
 
-            clients.add(response);
-            request.on("close", () => clients.delete(response));
-            return;
-        }
-
-        response.end(page);
-    }).listen(8000);
+            response.end(page);
+        })
+        .listen(8000);
 }
 
 // Plotly's base64 form for typed arrays; JSON.stringify would turn them into {"0": ..., "1": ...}.
@@ -72,7 +74,8 @@ function encodeTypedArray(_key: string, value: unknown): unknown {
 // A new name adds a figure to the page, a repeated name updates it in place. The server starts on
 // the first call, so importing this module opens no port.
 export function show(name: string, figure: Figure) {
-    server ??= serve();
+    if (server === undefined) server = serve();
+
     const message = `data: ${JSON.stringify({ name, figure }, encodeTypedArray)}\n\n`;
     figures.set(name, message);
 

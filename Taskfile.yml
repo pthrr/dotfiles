@@ -23,7 +23,7 @@ tasks:
       - find system dotfiles -type f -name '*bash*' -exec shellcheck --severity=warning {} +
       - find dotfiles/misc/bin -type f ! -name '*.mts' -exec shellcheck --severity=warning {} +
       - nix-instantiate --parse modules/home/*.nix >/dev/null
-      - find dotfiles -type f \( -name '*.ts' -o -name '*.mts' \) -exec biome lint --error-on-warnings --config-path dotfiles/lang {} +
+      - find dotfiles tshelpers -type f \( -name '*.ts' -o -name '*.mts' \) -exec biome lint --error-on-warnings --config-path dotfiles/lang {} +
 
   home:
     desc: Apply the home-manager configuration
@@ -49,40 +49,70 @@ tasks:
       # One run, so node runs the files in parallel.
       - >-
         node --experimental-strip-types --test
-        dotfiles/agents/.agents/hooks/rules/rules.test.ts
-        dotfiles/agents/.agents/clients/claude/bridge.test.ts
-        dotfiles/agents/.agents/skills/offload-compute/scripts/tinyci.test.ts
-        dotfiles/agents/.agents/skills/offload-compute/scripts/pack.test.ts
-        dotfiles/agents/.agents/skills/store-data/scripts/tinystore.test.ts
-        dotfiles/agents/.agents/skills/read-ci/scripts/gitlab.test.ts
+        dotfiles/agents/.agents/hooks/rules/rules.test.mts
+        dotfiles/agents/.agents/hooks/skills/skills.test.mts
+        dotfiles/agents/.agents/clients/claude/bridge.test.mts
+        dotfiles/agents/.agents/skills/offload-compute/scripts/tinyci.test.mts
+        dotfiles/agents/.agents/skills/offload-compute/scripts/pack.test.mts
+        dotfiles/agents/.agents/skills/store-data/scripts/tinystore.test.mts
+        dotfiles/agents/.agents/skills/read-ci/scripts/gitlab.test.mts
+        dotfiles/agents/.agents/skills/read-ci/scripts/github.test.mts
+        dotfiles/agents/.agents/skills/read-ci/scripts/ci.test.mts
 
   test:ci:
-    desc: Run the approval gate's consent scenarios and the OpenCode plugin suite
+    desc: Run the approval gate's consent scenarios and the OpenCode, Vibe and Muse client suites
     cmds:
       # Both spawn the gate for every event, too slow for pre; one run, in parallel.
       - >-
         node --experimental-strip-types --test
-        dotfiles/agents/.agents/hooks/gate/gate.test.ts
-        dotfiles/agents/.agents/clients/opencode/plugin.test.ts
+        dotfiles/agents/.agents/hooks/gate/gate.test.mts
+        dotfiles/agents/.agents/clients/opencode/plugin.test.mts
+        dotfiles/agents/.agents/clients/vibe/bridge.test.mts
+        dotfiles/agents/.agents/clients/meta-muse-code/bridge.test.mts
+
+  format:
+    desc: Format every file the format checks cover
+    cmds:
+      - task: format:files
+        vars: { WRITE: "true" }
+
+  format:check:
+    desc: Check the formatting format writes
+    cmds:
+      - task: format:files
+
+  # One list of commands for format and format:check, so the two cannot drift:
+  # WRITE switches each formatter from checking to writing.
+  format:files:
+    internal: true
+    cmds:
+      - nix fmt{{if not .WRITE}} -- --check{{end}}
+      # dotfiles/lang/biome.json is the source of ~/.config/biome/biome.json.
+      - find dotfiles tshelpers -type f \( -name '*.ts' -o -name '*.mts' \) -exec biome format {{if .WRITE}}--write {{end}}--config-path dotfiles/lang {} +
+      # Biome runs from its config's directory: run from anywhere else, it
+      # refuses a file next to that config.
+      - git ls-files -z '*.json' '*.jsonc' '*.yaml' '*.yml' | sed -z "s|^|$PWD/|" | (cd dotfiles/lang && xargs -0 biome format {{if .WRITE}}--write {{end}}--config-path .)
+      - stylua {{if not .WRITE}}--check {{end}}--config-path dotfiles/lang/stylua.toml dotfiles/nvim/.config/nvim/init.lua
+      # shfmt takes its style from ~/.editorconfig, deployed from dotfiles/lang/.editorconfig.
+      # The vendored z.sh and git-prompt.sh stay as upstream ships them.
+      - git ls-files -z '*.sh' '*.bash' '*/.bashrc' '*/.bash_profile' ':!dotfiles/bash/z.sh' ':!dotfiles/bash/git-prompt.sh' | xargs -0 shfmt {{if .WRITE}}-w{{else}}-d{{end}}
+      # dotfiles/lang/.prettierrc is the source of ~/.prettierrc. The vendored skills stay as
+      # upstream ships them.
+      - >-
+        git ls-files -z '*.md'
+        ':!dotfiles/agents/.agents/skills/frontend-design'
+        ':!dotfiles/agents/.agents/skills/socratic-tutor'
+        ':!dotfiles/agents/.agents/skills/reverse-engineer-anything'
+        | xargs -0 prettier {{if .WRITE}}--write{{else}}--check{{end}} --config dotfiles/lang/.prettierrc
 
   pre:
     desc: Lint, run the pre tests and check formatting (pre-commit)
     cmds:
       - task: lint
       - task: test:pre
-      # The format checks run last, so an unformatted file does not hide the
-      # lint and test results. Neovim formats each file on save; they catch
-      # files that never went through it, such as an agent's edits.
-      - nix fmt -- --check
-      # dotfiles/lang/biome.json is the source of ~/.config/biome/biome.json.
-      - find dotfiles -type f \( -name '*.ts' -o -name '*.mts' \) -exec biome format --config-path dotfiles/lang {} +
-      # Neovim formats JSON and YAML with Biome too. Biome runs from its config's directory:
-      # run from anywhere else, it refuses a file next to that config.
-      - git ls-files -z '*.json' '*.jsonc' '*.yaml' '*.yml' | sed -z "s|^|$PWD/|" | (cd dotfiles/lang && xargs -0 biome format --config-path .)
-      - stylua --check --config-path dotfiles/lang/stylua.toml dotfiles/nvim/.config/nvim/init.lua
-      # shfmt takes its style from .editorconfig. The vendored z.sh and git-prompt.sh stay as
-      # upstream ships them; Neovim never formats the extensionless scripts in dotfiles/misc/bin.
-      - git ls-files -z '*.sh' '*.bash' '*/.bashrc' '*/.bash_profile' ':!dotfiles/bash/z.sh' ':!dotfiles/bash/git-prompt.sh' | xargs -0 shfmt -d
+      # The format check runs last, so an unformatted file does not hide the
+      # lint and test results.
+      - task: format:check
 
   ci:
     desc: Run pre, the gate scenarios, the flake and nixbits checks and a build of the home configuration

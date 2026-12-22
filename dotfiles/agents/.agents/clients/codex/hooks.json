@@ -2,16 +2,21 @@
   "hooks": {
     "SessionStart": [
       {
-        "matcher": "startup|resume|clear",
+        "matcher": "startup|resume|clear|compact",
         "hooks": [
           {
             "type": "command",
-            "command": "node --experimental-strip-types ~/.agents/hooks/gate/gate.ts codex",
+            "command": "AGENT_GATE_EXEMPT= node --experimental-strip-types ~/.agents/hooks/gate/gate.mts codex",
             "timeout": 30
           },
           {
             "type": "command",
-            "command": "node --experimental-strip-types ~/.agents/hooks/rules/rules.ts codex",
+            "command": "node --experimental-strip-types ~/.agents/hooks/rules/rules.mts codex",
+            "timeout": 30
+          },
+          {
+            "type": "command",
+            "command": "node --experimental-strip-types ~/.agents/hooks/skills/skills.mts codex",
             "timeout": 30
           }
         ]
@@ -22,7 +27,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node --experimental-strip-types ~/.agents/hooks/gate/gate.ts codex",
+            "command": "AGENT_GATE_EXEMPT= node --experimental-strip-types ~/.agents/hooks/gate/gate.mts codex",
             "timeout": 30
           }
         ]
@@ -34,7 +39,12 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node --experimental-strip-types ~/.agents/hooks/gate/gate.ts codex",
+            "command": "node --experimental-strip-types ~/.agents/hooks/skills/skills.mts codex",
+            "timeout": 30
+          },
+          {
+            "type": "command",
+            "command": "AGENT_GATE_EXEMPT= node --experimental-strip-types ~/.agents/hooks/gate/gate.mts codex",
             "timeout": 30
           }
         ]
@@ -46,12 +56,17 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node --experimental-strip-types ~/.agents/hooks/gate/gate.ts codex",
+            "command": "AGENT_GATE_EXEMPT= node --experimental-strip-types ~/.agents/hooks/gate/gate.mts codex",
             "timeout": 30
           },
           {
             "type": "command",
-            "command": "node --experimental-strip-types ~/.agents/hooks/rules/rules.ts codex",
+            "command": "node --experimental-strip-types ~/.agents/hooks/rules/rules.mts codex",
+            "timeout": 30
+          },
+          {
+            "type": "command",
+            "command": "node --experimental-strip-types ~/.agents/hooks/skills/skills.mts codex",
             "timeout": 30
           }
         ]
@@ -62,7 +77,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node --experimental-strip-types ~/.agents/hooks/gate/gate.ts codex",
+            "command": "AGENT_GATE_EXEMPT= node --experimental-strip-types ~/.agents/hooks/gate/gate.mts codex",
             "timeout": 30
           }
         ]
@@ -73,7 +88,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node --experimental-strip-types ~/.agents/hooks/gate/gate.ts codex",
+            "command": "AGENT_GATE_EXEMPT= node --experimental-strip-types ~/.agents/hooks/gate/gate.mts codex",
             "timeout": 30
           }
         ]

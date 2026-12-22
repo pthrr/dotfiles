@@ -1,8 +1,8 @@
 /** The command line of the offload-compute skill; see SKILL.md next to it. */
 import { parseArgs } from "node:util";
-import { fetchOutputs, follow, jobSummary, runSummary, Server, submit, wait, waitForJob } from "./tinyci.ts";
+import { fetchOutputs, follow, jobSummary, runSummary, Server, submit, wait, waitForJob } from "./tinyci.mts";
 
-const usage = `usage: offload.ts <command> ...
+const usage = `usage: offload.mts <command> ...
   submit <jobs.json> [--label text]     check the run, upload the inputs, start it
   wait <run> [job]                      until the run or one job finished; print a summary; exit 1 unless all succeeded
   follow <run> <job>                    compact state/log stream until it ends; exit 1 unless it succeeded
@@ -31,9 +31,22 @@ function parseCommandLine(argv: string[]) {
     }
 }
 
+/** An error's message followed by its causes', so a network failure names its reason, not only "fetch failed". */
+function describe(error: unknown): string {
+    if (!(error instanceof Error)) return String(error);
+
+    // A connection that fails for every address of a host is an AggregateError without a message of its own.
+    const message =
+        error instanceof AggregateError && !error.message ? error.errors.map(describe).join("; ") : error.message;
+    return error.cause === undefined ? message : `${message}: ${describe(error.cause)}`;
+}
+
 async function main(argv: string[]): Promise<number> {
     const { values, positionals } = parseCommandLine(argv);
     const [command, ...rest] = positionals;
+
+    if (values.label !== undefined && command !== "submit") throw new UsageError(`only submit takes --label\n${usage}`);
+
     const server = new Server(process.env.TINYCI_URL ?? "http://tinyci.home.arpa");
     const print = (value: unknown) => console.log(JSON.stringify(value, null, 2));
 
@@ -75,7 +88,7 @@ main(process.argv.slice(2)).then(
         process.exitCode = code;
     },
     (error: unknown) => {
-        console.error(error instanceof Error ? error.message : String(error));
+        console.error(describe(error));
         process.exitCode = error instanceof UsageError ? 2 : 1;
     },
 );

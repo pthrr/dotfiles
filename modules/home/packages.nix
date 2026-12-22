@@ -162,6 +162,8 @@ in
         claude-code
         codex
         opencode
+        mistral-vibe
+        muse-code
         # Shared harness hooks lock state with flock.
         util-linux
       ]
@@ -199,6 +201,7 @@ in
         xyce-parallel
         minicom
         picocom
+        tio
       ]
     ++
 

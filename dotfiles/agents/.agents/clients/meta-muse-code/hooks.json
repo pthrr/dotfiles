@@ -1,0 +1,97 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "startup|resume|clear|compact|fork",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node --experimental-strip-types ~/.agents/clients/meta-muse-code/bridge.mts gate rules skills",
+            "timeout": 120
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node --experimental-strip-types ~/.agents/clients/meta-muse-code/bridge.mts gate",
+            "timeout": 30,
+            "onFailure": {
+              "type": "command",
+              "command": "printf 'agent-hooks: prompt check failed; prompt blocked.\\n' >&2; exit 2",
+              "timeout": 5
+            }
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node --experimental-strip-types ~/.agents/clients/meta-muse-code/bridge.mts skills gate",
+            "timeout": 60,
+            "onFailure": {
+              "type": "command",
+              "command": "printf 'agent-hooks: tool check failed; operation blocked.\\n' >&2; exit 2",
+              "timeout": 5
+            }
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node --experimental-strip-types ~/.agents/clients/meta-muse-code/bridge.mts gate rules skills",
+            "timeout": 120
+          }
+        ]
+      }
+    ],
+    "PostToolUseFailure": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node --experimental-strip-types ~/.agents/clients/meta-muse-code/bridge.mts gate rules",
+            "timeout": 60
+          }
+        ]
+      }
+    ],
+    "Interrupt": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node --experimental-strip-types ~/.agents/clients/meta-muse-code/bridge.mts gate",
+            "timeout": 30
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node --experimental-strip-types ~/.agents/clients/meta-muse-code/bridge.mts gate",
+            "timeout": 30,
+            "onFailure": {
+              "type": "command",
+              "command": "printf 'agent-hooks: stop check failed; turn continues for review.\\n' >&2; exit 2",
+              "timeout": 5
+            }
+          }
+        ]
+      }
+    ]
+  }
+}

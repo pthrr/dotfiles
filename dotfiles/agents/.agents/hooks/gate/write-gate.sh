@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
-# Stateless policy for the shared approval protocol. gate.ts owns one proposal
+# Stateless policy for the shared approval protocol. gate.mts owns one proposal
 # per session, its unique version, presentation and approval. This script checks
 # plan format, direct file scope, exact consent, and full presentation at Stop.
 #
-# gate.ts never passes a write under the exempt trees; a PLAN.md is free here
-# anywhere. Read-only shell calls are filtered by shell-policy.ts. Every other
-# shell call requires the approved proposal and exact human "ok", regardless of
-# its working directory.
+# gate.mts never passes a write under the exempt trees or to a PLAN.md, which it
+# frees and records itself. Read-only shell calls are filtered by
+# shell-policy.mts. Every other shell call requires the approved proposal and
+# exact human "ok", regardless of its working directory.
 #
-# Ordinary turn endings preserve the batch. Deleting PLAN.md closes it; gate.ts
+# Ordinary turn endings preserve the batch. Deleting PLAN.md closes it; gate.mts
 # observes deletion and identity changes before accepting another write.
 # Exit 2 blocks the operation; stderr explains the rejection.
 
@@ -23,7 +23,7 @@ cwd=$(field '.cwd // empty')
 [ -n "$cwd" ] || cwd=$PWD
 
 # Every path the gate compares is absolute and resolved, symlinks included, the
-# way ../event.ts canonicalizes: a plan path recorded at one hook then matches the
+# way ../event.mts canonicalizes: a plan path recorded at one hook then matches the
 # same plan at the next, and a write through a link is judged where it lands.
 absolute() {
     case $1 in
@@ -32,76 +32,9 @@ absolute() {
     esac
 }
 
-home=$(realpath -m -- "${HOME:-/nonexistent}")
-tmp=$(realpath -m -- "${TMPDIR:-/tmp}")
-
-# The directory of the nearest non-empty PLAN.md at or above a directory.
-#
-# Walking up is what makes a plan work in a subdirectory: a write to src/lib.rs
-# belongs to the project whose root holds PLAN.md, not to wherever the session
-# happens to be rooted. The walk stops at a repo boundary so a stray PLAN.md in
-# a parent repo can never cover an unrelated checkout below it.
-#
-# A stale PLAN.md in /tmp covered every sandbox under the temp tree the same way:
-# no repo boundary sits between /tmp and the sandboxes beneath it, so the walk
-# kept climbing and read one. $HOME, the temp tree and / are containers and
-# harness scratch, never projects — the walk stops when it reaches one, before
-# reading the plan of its own: the container must not govern the projects and
-# scratch below it, and scratch above the temp boundary is none of the walk's
-# business. Repo-root and project plans live below those containers and are
-# still read on the way.
-#
-# statusline.sh repeats this walk for its badge; keep the two in step.
-find_plan() {
-    local d=$1
-    while [ -n "$d" ] && [ "$d" != "/" ] && [ "$d" != "." ]; do
-        # /tmp is pinned alongside $tmp: a session may run with a private temp
-        # (nix shells), but /tmp itself is scratch whatever the session mounts
-        # its temp at, so the walk must stop there regardless.
-        [ "$d" = "$home" ] && return 1
-        [ "$d" = "$tmp" ] && return 1
-        [ "$d" = "/tmp" ] && return 1
-        if [ -s "$d/PLAN.md" ]; then
-            printf '%s\n' "$d"
-            return 0
-        fi
-        [ -e "$d/.git" ] && return 1
-        d=$(dirname "$d")
-    done
-    return 1
-}
-
-# The same path in the main checkout, for a path inside a linked worktree.
-#
-# A worktree's root holds a .git file, so find_plan stops there and the plan of
-# the main checkout never covers it. Parallel workers each edit, on their own
-# branch, files that plan approved: the same change, judged at the same path in
-# the main checkout. A submodule or a separate git dir also has a .git file, but
-# its common dir is not <main>/.git, and a bare repo has no checkout; both stay
-# boundaries. Same container stops as find_plan.
-main_checkout_path() {
-    local d common
-    d=$(dirname "$1")
-
-    while [ -n "$d" ] && [ "$d" != "/" ] && [ "$d" != "." ]; do
-        [ "$d" = "$home" ] && return 1
-        [ "$d" = "$tmp" ] && return 1
-        [ "$d" = "/tmp" ] && return 1
-
-        if [ -e "$d/.git" ]; then
-            [ -f "$d/.git" ] || return 1
-            common=$(git -C "$d" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || return 1
-            [ "${common##*/}" = .git ] || return 1
-            [ "$(git --git-dir="$common" rev-parse --is-bare-repository 2>/dev/null)" = false ] || return 1
-            printf '%s\n' "$(realpath -m -- "${common%/.git}")${1#"$d"}"
-            return 0
-        fi
-
-        d=$(dirname "$d")
-    done
-
-    return 1
-}
+# find_plan and main_checkout_path: the walk from a path to the plan that governs it.
+# shellcheck source=plan-walk.sh
+source "$(dirname "${BASH_SOURCE[0]}")/plan-walk.sh"
 
 # The plan format. Each section has to say something, and each Changes bullet has
 # to name a file and say what happens to it, so a token plan fails here rather
@@ -130,14 +63,15 @@ plan_awk='
         head = substr(b, RSTART, RLENGTH)
         rest = substr(b, RSTART + RLENGTH)
         sub(/^[ \t]*(—|–|-|:)?[ \t]*/, "", rest)
-        if (split(rest, words, /[ \t]+/) < min)
+        # Trimmed first: a blank at either end would split off an empty word.
+        if (split(trim(rest), words, /[ \t]+/) < min)
             print "the ## Changes bullet " trim(substr(head, 2)) " says too little: name what changes, from what to what, and why"
     }
     function flush() { if (bullet != "" && want == "problems") check(bullet); bullet = "" }
     /^[ \t]*(```|~~~)/ { fence = !fence; flush(); if (section != "") body[section]++; next }
     fence { if (section != "") body[section]++; next }
     /^##[ \t]/ { flush(); section = tolower(trim(substr($0, 3))); seen[section] = 1; next }
-    /^#([ \t]|$)/ { flush(); section = ""; next }
+    /^#([ \t]|$)/ { flush(); section = ""; if ($0 ~ /^#[ \t]+[^ \t]/) title = 1; next }
     section == "changes" && /^[-*][ \t]/ {
         flush()
         bullet = $0
@@ -156,6 +90,7 @@ plan_awk='
     END {
         if (want != "problems") exit
         flush()
+        if (!title) print "no # <title> line"
         split("Problem Changes Verify", required, " ")
         for (i = 1; i <= 3; i++) {
             s = tolower(required[i])
@@ -192,7 +127,13 @@ plan_problems() {
 # No `--`: bazelisk ships a sha256sum that shadows coreutils on PATH, accepts
 # exactly one file and prints only the hash. Paths here are always absolute, so
 # none can be read as an option, and cut takes the hash from either output.
-hash_of() { sha256sum "$1" | cut -d' ' -f1; }
+# Coreutils escapes a file name holding a backslash and then prefixes the line,
+# the hash, with one: that \ is no part of the hash.
+hash_of() {
+    local hash
+    hash=$(sha256sum "$1" | cut -d' ' -f1)
+    printf '%s\n' "${hash#\\}"
+}
 
 # Whitespace collapsed, so a plan pasted into a reply still matches after the
 # reply rewraps or re-indents it. Anything else must be verbatim.
@@ -211,11 +152,6 @@ case "$mode" in
 
             target=$(absolute "$file")
             target_dir=$(dirname "$target")
-
-            if [ "${target##*/}" = "PLAN.md" ]; then
-                jq -cn --arg p "$target" '{plan_written: $p}'
-                exit 0
-            fi
         fi
 
         # Compare JSON strings directly: shell command substitution would strip a

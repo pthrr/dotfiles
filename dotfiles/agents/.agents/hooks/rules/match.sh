@@ -18,8 +18,10 @@
 #
 # `commands` is an optional space-separated list of program names, matched against
 # every word of a shell command, by its last path component and after any `(`,
-# backtick, `$`, `;`, `&`, `|` or quote glued to its front: `/usr/bin/nix`, `$(nix`,
-# `x;nix` and the `'nix` of `sh -c 'nix build'` all run nix.
+# backtick, `$`, `;`, `&`, `|` or quote glued to its front, any `)`, backtick,
+# `;`, `&`, `|` or quote glued to its end, and a leading backslash: `/usr/bin/nix`,
+# `$(nix`, `x;nix`, `"nix"`, `\nix`, the `nix)` of `(cd x && nix)` and the `'nix`
+# of `sh -c 'nix build'` all run nix.
 #
 # Independent of every skill. A rule fires because a file was written or read, or a
 # program ran, not because something was loaded. That is the whole point: guidance
@@ -51,24 +53,28 @@ fi
 
 dir=$(cd "${AGENT_RULES_DIR:-$(dirname "${BASH_SOURCE[0]}")/../../rules}" 2>/dev/null && pwd) || exit 0
 separators="[(\`\$;&|\"']"
+closers="[)\`;&|\"']"
 
 for f in "$dir"/*.md; do
     [ -f "$f" ] || continue
 
     # First match only, and only in the frontmatter: a key in the body is prose,
-    # not configuration. A formatter wraps a long value onto the indented lines
-    # below the key; they belong to the value up to the first line that is not
-    # indented.
+    # not configuration. The frontmatter opens on line 1 and closes with the next
+    # `---`; a file without one has no configuration. CRLF line ends count as LF.
+    # A formatter wraps a long value onto the indented lines below the key; they
+    # belong to the value up to the first line that is not indented.
     value=$(awk -v key="$key:" '
-        NR == 1 && $0 == "---" { next }
-        $0 == "---" { exit }
+        { sub(/\r$/, "") }
+        NR == 1 { if ($0 != "---") exit; next }
+        $0 == "---" { closed = 1; exit }
+        ended { next }
         found && /^[[:space:]]/ { value = value " " $0; next }
-        found { exit }
+        found { ended = 1; next }
         $0 == key || (index($0, key) == 1 && substr($0, length(key) + 1, 1) ~ /[[:space:]]/) {
             value = substr($0, length(key) + 1)
             found = 1
         }
-        END { if (found) print value }
+        END { if (found && closed) print value }
     ' "$f" 2>/dev/null)
     [ -n "$value" ] || continue
     value=${value//\"/}
@@ -82,9 +88,14 @@ for f in "$dir"/*.md; do
 
     if [ "$key" = commands ]; then
         for word in "${words[@]}"; do
-            # Unquoted on purpose: the separators are a bracket pattern.
+            # Unquoted on purpose: the separators and closers are bracket patterns.
+            while [[ $word == *$closers ]]; do
+                word=${word%?}
+            done
+
             # shellcheck disable=SC2295
             word=${word##*$separators}
+            word=${word#\\}
 
             for program in "${items[@]}"; do
                 if [ "${word##*/}" = "$program" ]; then

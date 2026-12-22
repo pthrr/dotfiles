@@ -49,5 +49,5 @@ command, then zellij locks again. `Esc` or `Ctrl g` cancels without doing anythi
 
 | Command          | Action                                                    |
 | ---------------- | --------------------------------------------------------- |
-| `ide`            | Lay out the current tab: a 70% main pane over three panes |
+| `ide`            | Lay out the current tab: a 70% main pane over two panes   |
 | `viddy -n 2 lst` | A self-updating, scrollable folder tree (in its own pane) |

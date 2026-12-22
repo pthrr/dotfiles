@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "managed_hooks_path": "managed-hooks.json",
+  "telemetry": {
+    "enabled": false
+  },
+  "tui": {
+    "hud": {
+      "model": true,
+      "effort": true,
+      "permissions": true,
+      "context": true,
+      "branch": true,
+      "tokens": true,
+      "quota": true,
+      "session_id": true
+    }
+  }
+}

@@ -58,10 +58,19 @@ sudo tee /etc/sysctl.d/99-swappiness.conf <<<"vm.swappiness=10"
 sudo tee /etc/sysctl.d/99-panic.conf <<<"kernel.panic=10"
 sudo sysctl --system
 
+# Let picotool flash a Raspberry Pi Pico in its bootloader without root.
+# The name has to sort before 73-seat-late.rules, which applies uaccess.
+sudo tee /etc/udev/rules.d/60-picotool.rules <<<'SUBSYSTEM=="usb", ATTRS{idVendor}=="2e8a", ATTRS{idProduct}=="0003", TAG+="uaccess"'
+sudo udevadm control --reload
+
 # Keep TERMINFO through sudo: terminals that ship their own entry (monstar)
-# point it at their store path, which root programs can't find otherwise
-sudo tee /etc/sudoers.d/terminfo <<<'Defaults env_keep += "TERMINFO"'
-sudo chmod 0440 /etc/sudoers.d/terminfo
+# point it at their store path, which root programs can't find otherwise.
+# visudo checks the line before it goes live: a broken file in sudoers.d disables sudo.
+terminfo=$(mktemp)
+printf '%s\n' 'Defaults env_keep += "TERMINFO"' >"$terminfo"
+sudo visudo -cf "$terminfo"
+sudo install -m 0440 "$terminfo" /etc/sudoers.d/terminfo
+rm "$terminfo"
 
 # Ensure rescue kernel exists for recovery
 sudo dnf install -y kernel-core

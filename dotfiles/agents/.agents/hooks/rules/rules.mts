@@ -5,20 +5,22 @@
  *
  * Each agent sees each rule once per session: a sub-agent starts from a fresh
  * context, whatever the lead was shown. Every session start except a resume
- * shows them again, compaction included, since a summary keeps at most a gist.
+ * shows that agent its rules again, since a summary keeps at most a gist; a
+ * compaction the client does not report leaves this state as it is.
  *
  * Independent of the approval gate: its own state, no lock, and it never
  * blocks. A rule that cannot be shown is no reason to fail a tool call, and two
- * agents writing the state at once can lose a record, which shows a rule twice.
+ * calls writing the state at once, of one agent or of two, can lose a record,
+ * which shows a rule twice. A state that cannot be read starts fresh.
  */
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { context, fullPath, succeeded, toolEffect } from "../event.ts";
-import type { HookInput } from "../event.ts";
+import { context, succeeded, toolEffect } from "../event.mts";
+import type { HookInput } from "../event.mts";
 
 type State = { shown: Record<string, string[]> };
 const match = join(dirname(fileURLToPath(import.meta.url)), "match.sh");
@@ -65,11 +67,28 @@ function ruleContext(paths: string[], command: string, shown: string[]): string 
     return bodies.filter(Boolean).join("\n\n");
 }
 
+// A missing or broken state starts fresh, and the next event that records
+// anything overwrites it, so one bad write does not cost the session its rules
+// for good.
+function readState(path: string): State {
+    try {
+        const state = JSON.parse(readFileSync(path, "utf8")) as State;
+
+        if (state.shown && typeof state.shown === "object") {
+            return state;
+        }
+    } catch {
+        // Missing or unparsable: fresh state.
+    }
+
+    return { shown: {} };
+}
+
 function main(): void {
     const namespace = process.argv[2];
 
     if (typeof namespace !== "string" || !/^[a-z][a-z0-9-]*$/.test(namespace)) {
-        throw new Error("usage: rules.ts <client>");
+        throw new Error("usage: rules.mts <client>");
     }
 
     const input = JSON.parse(readFileSync(0, "utf8")) as HookInput;
@@ -82,11 +101,13 @@ function main(): void {
     const root = join(process.env.XDG_STATE_HOME ?? join(homedir(), ".local/state"), "agent-rules", namespace);
     mkdirSync(root, { recursive: true, mode: 0o700 });
     const path = join(root, `${createHash("sha256").update(input.session_id).digest("hex")}.json`);
-    const state: State = existsSync(path) ? JSON.parse(readFileSync(path, "utf8")) : { shown: {} };
+    const state = readState(path);
+    const agent = input.agent_id ?? "lead";
 
     if (event === "SessionStart") {
+        // A sub-agent's start forgets only what it was shown, never the lead's.
         if (input.source !== "resume") {
-            state.shown = {};
+            delete state.shown[agent];
         }
     } else if (event === "PostToolUse" || event === "PostToolUseFailure") {
         const effect = toolEffect(input);
@@ -94,19 +115,13 @@ function main(): void {
         // whatever its exit code: a failing `nix build` is when its rules matter.
         const happened = event === "PostToolUse" && succeeded(input.tool_response);
         const args = input.tool_input ?? {};
-        const read =
-            happened && input.tool_name === "Read" && typeof args.file_path === "string"
-                ? [fullPath(args.file_path, input.cwd)]
-                : [];
-        // cat, head, tail and sed -n read too; without a read tool they are the
-        // only reads.
-        const shellRead = happened ? effect.reads : [];
+        // The read tool's file, or what cat, head, tail and sed -n read.
+        const read = happened ? effect.reads : [];
         const written = happened ? effect.paths : [];
         const command = effect.shell && typeof args.command === "string" ? args.command : "";
-        const agent = input.agent_id ?? "lead";
         const shown = state.shown[agent] ?? [];
         state.shown[agent] = shown;
-        context(event, ruleContext([...written, ...read, ...shellRead], command, shown));
+        context(event, ruleContext([...written, ...read], command, shown));
     } else {
         return;
     }

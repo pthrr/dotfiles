@@ -52,15 +52,21 @@
             packages =
               with pkgs;
               [
+                bashInteractive
                 biome
+                git
                 go-task
+                jq
                 pre-commit
                 nixfmt
                 nodejs
+                prettier
                 shellcheck
                 shfmt
                 stylua
+                util-linux
                 watchexec
+                which
               ]
               # The home-manager flake does not publish x86_64-darwin packages.
               ++ (nixpkgs.lib.optional (system != "x86_64-darwin") (

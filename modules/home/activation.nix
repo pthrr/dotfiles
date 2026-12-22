@@ -65,6 +65,60 @@
       fi
     '';
 
+  # Mistral Vibe owns ~/.vibe/config.toml the same way: /config, /model and
+  # "Always allow" write their defaults there, so it stays a regular file the
+  # app can save. Seed it once from the versioned seed — including the default
+  # approval policy — then leave it alone; hooks.toml and AGENTS.md arrive as
+  # home-manager links instead. Mode 0600 matches what Vibe itself creates.
+  home.activation.seedVibeSettings =
+    let
+      seed = ../../dotfiles/agents/.agents/clients/vibe/config.seed.toml;
+      dest = "${config.home.homeDirectory}/.vibe/config.toml";
+    in
+    lib.hm.dag.entryAfter [ "linkGeneration" ] ''
+      if [ ! -e "${dest}" ] && [ ! -L "${dest}" ]; then
+        /usr/bin/install -D -m0600 ${seed} "${dest}"
+      fi
+    '';
+
+  # Muse Code owns ~/.config/muse/settings.json: /settings and /theme write
+  # their defaults there, so it stays a regular file the app can save. Seed it
+  # once with the required schema version; managed-hooks.json and AGENTS.md
+  # arrive as links instead. The managed hooks pointer is re-applied on every
+  # switch: without it no hook runs, and as muse() turns Muse's own prompts off,
+  # nothing would ask for approval. A file that is not JSON fails the switch.
+  home.activation.seedMuseSettings =
+    let
+      seed = ../../dotfiles/agents/.agents/clients/meta-muse-code/settings.seed.json;
+      dest = "${config.home.homeDirectory}/.config/muse/settings.json";
+    in
+    lib.hm.dag.entryAfter [ "linkGeneration" ] (
+      nixbitsLib.ts ''
+        const fs = require("node:fs");
+        const path = require("node:path");
+
+        const seedFile = ${builtins.toJSON "${seed}"};
+        const dest = ${builtins.toJSON dest};
+        const info = fs.lstatSync(dest, { throwIfNoEntry: false });
+
+        if (!info) {
+          fs.mkdirSync(path.dirname(dest), { recursive: true });
+          fs.copyFileSync(seedFile, dest);
+          fs.chmodSync(dest, 0o600);
+        } else if (info.isFile()) {
+          const hooks = JSON.parse(fs.readFileSync(seedFile, "utf8")).managed_hooks_path;
+          const settings = JSON.parse(fs.readFileSync(dest, "utf8"));
+
+          if (settings.managed_hooks_path !== hooks) {
+            settings.managed_hooks_path = hooks;
+            const temporary = dest + ".tmp";
+            fs.writeFileSync(temporary, JSON.stringify(settings, null, 2) + "\n", { mode: 0o600 });
+            fs.renameSync(temporary, dest);
+          }
+        }
+      ''
+    );
+
   # Create user desktop entries with nixGL wrappers for Nix-installed GUI apps.
   # The profile entries stay untouched; user entries take precedence by filename.
   home.activation.patchDesktopEntriesForNixGL = lib.hm.dag.entryAfter [ "installPackages" ] (
@@ -139,7 +193,25 @@
   # llvm-tools for coverage and binutils. Projects pin their own toolchains through their flakes or
   # rust-toolchain.toml; this one serves everything else. rustup needs the network, so a failure
   # only warns instead of aborting the switch.
+  #
+  # Keep no other toolchain: rustup never uninstalls one, so every toolchain a rust-toolchain.toml
+  # pinned would pile up, and rustup installs it again when a project asks for it. nixpkgs' rustup
+  # rewrites the binaries it installs to reach its dynamic linker and ld-wrapper.sh. Builds before
+  # nixpkgs e1155bd (2026-11-30) wrote fixed store paths, which the first garbage collection after a
+  # flake update deletes: linking fails, later rustc itself. Newer builds go through links in
+  # lib/rustlib/nix-support that rustup retargets on every run, but never convert an older
+  # toolchain, and installing a stable that is already current changes nothing. So stable is
+  # uninstalled too while it lacks those links. Links made by `rustup toolchain link` point at local
+  # builds that rustup never rewrote, so they stay.
   home.activation.rustupStable = lib.hm.dag.entryAfter [ "installPackages" ] ''
+    for t in "$HOME"/.rustup/toolchains/*; do
+      name=''${t##*/}
+      if [ -L "$t" ] || [ ! -d "$t" ]; then continue; fi
+      if [ "$name" = "stable-${pkgs.stdenv.hostPlatform.config}" ] \
+        && [ -L "$t/lib/rustlib/nix-support/rustup" ]; then continue; fi
+      ${pkgs.rustup}/bin/rustup toolchain uninstall "$name" \
+        || echo "warning: could not uninstall rustup toolchain $name" >&2
+    done
     ${pkgs.rustup}/bin/rustup toolchain install stable --profile default \
       --component rust-src --component rust-analyzer --component llvm-tools \
       && ${pkgs.rustup}/bin/rustup default stable \
