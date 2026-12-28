@@ -9,13 +9,19 @@ tinystore runs on the LAN at `$TINYSTORE_URL`, `http://tinystore.home.arpa` by d
 networks, the VPN and networked CI jobs). It keeps three kinds of data, each under a **namespace** you choose:
 
 - **Documents**: any JSON value under a key, with tags; found again by key, tag or words (full text).
-- **Files**: any bytes under a path, up to 1 GiB each.
-- **SQL**: PostgreSQL tables in the namespace's own schema; any statements, at most 30 s per request and 10 000 rows per
-  result.
+- **Files**: any bytes under a path.
+- **SQL**: PostgreSQL tables in the namespace's own schema; any statements.
 
 Pick one namespace per project or topic (`a-z`, `0-9`, `_`; starts with a letter), for example `server_audit` or
 `paper_reviews`, and keep related data together in it. Keys and paths are non-empty segments of `A-Z a-z 0-9 . _ ~ -`
 other than `.` and `..`, joined by `/`, like `findings/2026-12-05` or `runs/42/report.csv`.
+
+The server states its limits on sizes, lengths, query time and result rows. Read them before you store large data or
+list a large namespace:
+
+```sh
+curl --fail-with-body --silent --show-error "${TINYSTORE_URL:-http://tinystore.home.arpa}/openapi.json"
+```
 
 ## Expiry
 
@@ -46,7 +52,7 @@ node --experimental-strip-types ~/.agents/skills/store-data/scripts/tinystore.mt
 | `drop <ns>`                                       | deletes a namespace: its documents, files and SQL tables                                                                                                          |
 | `put <ns> <key> [--json JSON] [--tag T]...`       | stores a JSON document (from `--json`, else stdin), replacing one under the key                                                                                   |
 | `get <ns> <key>`                                  | prints a document: `{key, data, tags, updatedAt}`                                                                                                                 |
-| `list <ns> [--tag T] [--query WORDS] [--limit N]` | documents newest first, without their data; `--query` matches words (websearch syntax)                                                                            |
+| `list <ns> [--tag T] [--query WORDS] [--limit N]` | documents newest first, without their data; a longer list is cut without notice, `--limit` raises the cut; `--query` matches words (websearch syntax)             |
 | `delete <ns> <key>`                               | deletes a document                                                                                                                                                |
 | `upload <ns> <path> <file> [--type MIME]`         | uploads a file, replacing one at the path                                                                                                                         |
 | `download <ns> <path> [file]`                     | downloads a file (to stdout without a file)                                                                                                                       |

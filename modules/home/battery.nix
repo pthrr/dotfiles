@@ -4,8 +4,8 @@
 }:
 
 # Low-battery notifications via UPower's DisplayDevice, which combines the
-# charge of all batteries, and for the external battery alone. Unlike
-# poweralertd, this intentionally ignores routine charging and AC events.
+# charge of all batteries. Unlike poweralertd, this intentionally ignores
+# routine charging and AC events.
 #
 # A systemd timer + oneshot replaces the old sleep-loop daemon: the timer
 # wakes the service every minute, so the script itself just runs once and
@@ -27,22 +27,27 @@ let
       state_file=$state_dir/last-level
       marker=''${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/battery-alertd.run
 
-      # The external battery can drop to 0% from as high as 27%, and the switch to
-      # the internal one can fail: the laptop then loses power while the combined
-      # charge still looks fine. Warn about it alone, once per discharge.
-      external=/sys/class/power_supply/BAT1
-      external_warned=$marker.external
-      if [[ -d $external && $(<"$external/status") == Discharging ]] &&
-        (( $(<"$external/capacity") <= 30 )); then
-        if [[ ! -e $external_warned ]]; then
-          notify-send --app-name=battery-alertd --urgency=critical \
-            "External battery low" \
-            "It is at $(<"$external/capacity")% and can cut out early. Connect power now." &&
-            touch "$external_warned"
+      # A battery can drop to 0% from as high as 27%, and the switch to the
+      # other one can fail: the laptop then loses power while the combined
+      # charge still looks fine. Warn about each battery alone, once per
+      # discharge.
+      for battery in /sys/class/power_supply/BAT*; do
+        [[ -d $battery ]] || continue
+        name=''${battery##*/}
+        warned=$marker.$name
+        capacity=$(<"$battery/capacity")
+
+        if [[ $(<"$battery/status") == Discharging ]] && (( capacity <= 30 )); then
+          if [[ ! -e $warned ]]; then
+            notify-send --app-name=battery-alertd --urgency=critical \
+              "$name low" \
+              "It is at $capacity% and can cut out early. Connect power now." &&
+              touch "$warned"
+          fi
+        else
+          rm -f "$warned"
         fi
-      else
-        rm -f "$external_warned"
-      fi
+      done
 
       mkdir -p "$state_dir"
       if [[ -f $state_file ]]; then

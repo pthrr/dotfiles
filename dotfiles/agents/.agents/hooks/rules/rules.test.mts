@@ -202,6 +202,21 @@ scenario(
             [write(".cargo/config.toml"), [/^# Rust$/m]],
             [{ tool_name: "Bash", tool_input: { command: "cargo build" } }, [/^# Rust$/m]],
             [{ tool_name: "Bash", tool_input: { command: "nix build" } }, [/^# Nix$/m]],
+            [write("x.mjs"), [/^# TypeScript$/m, /^# Code$/m]],
+            [write("main.py"), [/^# Python$/m, /^# Code$/m]],
+            [write("main.go"), [/^# Go$/m]],
+            [write("main.c"), [/^# C\+\+$/m, /^# Code$/m]],
+            [write("run.sh"), [/^# Bash$/m, /^# Code$/m]],
+            [write("init.lua"), [/^# Lua$/m, /^# Code$/m]],
+            [write("build.zig"), [/^# Zig$/m, /^# Code$/m]],
+            [write("paper.typ"), [/^# Typst$/m]],
+            [write("Spec.tla"), [/^# TLA\+$/m]],
+            [write("CMakeLists.txt"), [/^# CMake$/m]],
+            [write("App.vue"), [/^# Vue$/m]],
+            [write("ci.yaml"), [/^# YAML$/m]],
+            [write("data.json"), [/^# JSON$/m]],
+            [write("config.toml"), [/^# TOML$/m]],
+            [{ tool_name: "Bash", tool_input: { command: "golangci-lint run" } }, [/^# Go$/m]],
         ];
 
         for (const [index, [event, headings]] of cases.entries()) {

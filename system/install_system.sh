@@ -63,6 +63,15 @@ sudo sysctl --system
 sudo tee /etc/udev/rules.d/60-picotool.rules <<<'SUBSYSTEM=="usb", ATTRS{idVendor}=="2e8a", ATTRS{idProduct}=="0003", TAG+="uaccess"'
 sudo udevadm control --reload
 
+# Stop charging at 80% to slow battery wear. UPower keeps this across reboots
+# and applies it to a swapped battery; 75-80% is its default range.
+for battery in /sys/class/power_supply/BAT*; do
+    [ -e "$battery/charge_control_end_threshold" ] || continue
+    sudo busctl call org.freedesktop.UPower \
+        "/org/freedesktop/UPower/devices/battery_${battery##*/}" \
+        org.freedesktop.UPower.Device EnableChargeThreshold b true
+done
+
 # Keep TERMINFO through sudo: terminals that ship their own entry (monstar)
 # point it at their store path, which root programs can't find otherwise.
 # visudo checks the line before it goes live: a broken file in sudoers.d disables sudo.

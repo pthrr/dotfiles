@@ -15,20 +15,18 @@ tasks:
   lint:
     desc: Check shell syntax, the Nix parse and the TypeScript lint
     cmds:
-      - find . -maxdepth 1 -type f -name '*.sh' -exec bash -n {} +
-      - find system dotfiles -type f -name '*.sh' -exec bash -n {} +
-      - find system dotfiles -type f -name '*bash*' -exec bash -n {} +
-      - find dotfiles/misc/bin -type f ! -name '*.mts' -exec bash -n {} +
-      - find system dotfiles -type f -name '*.sh' ! -path dotfiles/bash/z.sh ! -path dotfiles/bash/git-prompt.sh -exec shellcheck --severity=warning {} +
-      - find system dotfiles -type f -name '*bash*' -exec shellcheck --severity=warning {} +
+      # The shell files format:files lists; bash -n checks only its first file.
+      - git ls-files -z '*.sh' '*.bash' '*/.bashrc' '*/.bash_profile' | xargs -0 -n1 bash -n
+      - find dotfiles/misc/bin -type f ! -name '*.mts' -exec bash -n {} \;
+      - git ls-files -z '*.sh' '*.bash' '*/.bashrc' '*/.bash_profile' ':!dotfiles/bash/z.sh' ':!dotfiles/bash/git-prompt.sh' | xargs -0 shellcheck --severity=warning
       - find dotfiles/misc/bin -type f ! -name '*.mts' -exec shellcheck --severity=warning {} +
       - nix-instantiate --parse modules/home/*.nix >/dev/null
       - find dotfiles tshelpers -type f \( -name '*.ts' -o -name '*.mts' \) -exec biome lint --error-on-warnings --config-path dotfiles/lang {} +
 
   home:
-    desc: Apply the home-manager configuration
+    desc: Apply the home-manager configuration for this machine's architecture
     cmds:
-      - home-manager switch --flake .#pthrr@x86_64-linux
+      - home-manager switch --flake ".#pthrr@$(uname -m)-linux"
 
   update:
     desc: Bump the nixbits submodule and every flake input to their newest versions

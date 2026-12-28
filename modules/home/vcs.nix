@@ -264,7 +264,7 @@
       };
 
       commit = {
-        verbose = true;
+        status = false;
         template = "~/.config/git/git-commit-template.txt";
       };
 

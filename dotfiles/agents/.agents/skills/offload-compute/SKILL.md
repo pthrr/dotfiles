@@ -41,7 +41,7 @@ client in `scripts/` submits a job file, follows the run, and fetches the output
   is identical. A job can also take the outputs of an earlier run; see "Reusing outputs".
 - The server checks a run before any input is hashed or uploaded: `submit` asks it first. A value out of range or a
   `needs` cycle is refused at once.
-- The server runs four jobs at once; the others queue.
+- The server runs a limited number of jobs at once; the others queue.
 - Runs live in the server's memory for up to 30 days, and a server restart clears them. Stored inputs and outputs expire
   30 days after they were written.
 
@@ -57,19 +57,26 @@ exclude=$(git rev-parse --path-format=absolute --git-path info/exclude)
 grep -qxF .offload-jobs.json "$exclude" || echo .offload-jobs.json >>"$exclude"
 ```
 
-| Field     | Default  | Meaning                                                                                              |
-| --------- | -------- | ---------------------------------------------------------------------------------------------------- |
-| `image`   | required | `name:tag@sha256:<digest>`; the server pulls it                                                      |
-| `script`  | required | POSIX shell lines, run as one `/bin/sh -eu` program in `/work`                                       |
-| `inputs`  | required | literal relative paths uploaded into `/work`, or stored outputs (`run:<run>/<job>`, `tree:<digest>`) |
-| `outputs` | required | paths under `/work` kept when the job ends                                                           |
-| `needs`   | `[]`     | jobs whose outputs this one receives; they must all succeed                                          |
-| `network` | `false`  | public internet access and the server's LAN web services on port 80; nothing else on the LAN         |
-| `cache`   | `true`   | reuse a success of an identical job; see "The model"                                                 |
-| `resume`  | `false`  | start from the latest outputs of this key when it executes                                           |
-| `timeout` | `7200`   | whole seconds until the job is stopped; at least 1                                                   |
-| `cpu`     | `1`      | whole cores, 1–2                                                                                     |
-| `memory`  | `1`      | whole GiB, 1–8; using more gets the job killed (OOMKilled)                                           |
+| Field     | Default   | Meaning                                                                                              |
+| --------- | --------- | ---------------------------------------------------------------------------------------------------- |
+| `image`   | required  | `name:tag@sha256:<digest>`; the server pulls it                                                      |
+| `script`  | required  | POSIX shell lines, run as one `/bin/sh -eu` program in `/work`                                       |
+| `inputs`  | required  | literal relative paths uploaded into `/work`, or stored outputs (`run:<run>/<job>`, `tree:<digest>`) |
+| `outputs` | required  | paths under `/work` kept when the job ends                                                           |
+| `needs`   | `[]`      | jobs whose outputs this one receives; they must all succeed                                          |
+| `network` | `false`   | public internet access and the server's LAN web services on port 80; nothing else on the LAN         |
+| `cache`   | `true`    | reuse a success of an identical job; see "The model"                                                 |
+| `resume`  | `false`   | start from the latest outputs of this key when it executes                                           |
+| `timeout` | see below | whole seconds until the job is stopped                                                               |
+| `cpu`     | see below | whole cores                                                                                          |
+| `memory`  | see below | whole GiB; using more gets the job killed (OOMKilled)                                                |
+
+The server sets the defaults and limits of `timeout`, `cpu` and `memory`. Read them before you size a job:
+
+```sh
+curl --fail-with-body --silent --show-error "${TINYCI_URL:-http://tinyci.home.arpa}/openapi.json" |
+    jq -c '.components.schemas.Job.properties | {timeout, cpu, memory}'
+```
 
 No other field is allowed, in a job or beside `version` and `jobs`: a job file with one is refused, so a misspelling
 never passes silently.

@@ -360,7 +360,6 @@ alias rm='rm -Iv'
 alias rmdir='rmdir -v --ignore-fail-on-non-empty'
 alias mkdir='mkdir -pv'
 
-alias bazel='bazelisk'
 alias npm='pnpm'
 alias npx='pnpx'
 alias tsc='pnpm exec tsc'
@@ -426,11 +425,10 @@ mksomespace() {
     pnpm store prune
     for r in "$HOME/fun" "$HOME/business" "$HOME/job"; do
         [ -d "$r" ] || continue
-        if find "$r" -type f -name sweep.timestamp -print -quit 2>/dev/null | command grep -q .; then
-            cargo-sweep sweep --file --recursive "$r"
-        else
-            cargo-sweep sweep --stamp --recursive "$r"
-        fi
+        cargo clean-all --yes --keep-days 30 "$r"
+        # The plain rm is wanted: the alias above would ask.
+        # shellcheck disable=SC2033
+        find "$r" -type d -name .task -prune -mtime +30 -exec rm -rf {} +
     done
     for u in 0 5 10 20 35 50; do
         sudo btrfs balance start -dusage=$u / || break

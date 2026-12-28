@@ -327,8 +327,9 @@ now(function()
             root_markers = { ".git", ".jj" },
         },
         biome = {
-            -- The project's own Biome when its node_modules has one (tinywdf,
-            -- einx-js), else the one on PATH (home packages or a nix dev shell).
+            -- The project's own Biome when its node_modules has one, else the
+            -- one a nix dev shell puts on PATH; without either, the server
+            -- does not start.
             cmd = node_modules_lsp(".bin/biome", "biome", { "lsp-proxy" }),
             filetypes = { "typescript", "javascript", "typescriptreact", "javascriptreact", "vue" },
             -- Without a biome.json in the project, Biome uses ~/.config/biome/biome.json.
@@ -340,7 +341,7 @@ now(function()
                 local root = vim.fs.root(bufnr, { "biome.json", "biome.jsonc" })
                 root = root or vim.fs.root(bufnr, { "package.json", ".git", ".jj" })
 
-                if root then
+                if root and (find_node_modules_path(root, ".bin/biome") or vim.fn.executable("biome") == 1) then
                     on_dir(root)
                 end
             end,
@@ -1386,10 +1387,12 @@ do
         local at_or_before_content = vim.fn.col(".") <= first_nonblank_col
         local lnum = vim.fn.line(".")
         local bufnr = vim.api.nvim_get_current_buf()
-        local on_open_run = run_start(bufnr, lnum) == lnum and not is_collapsed(bufnr, lnum)
+        local start = run_start(bufnr, lnum)
 
-        if at_or_before_content and on_open_run then
-            set_collapsed(bufnr, lnum, true)
+        if at_or_before_content and start and not is_collapsed(bufnr, start) then
+            -- On a hidden line the cursor would reopen the run at once.
+            vim.api.nvim_win_set_cursor(0, { start, 0 })
+            set_collapsed(bufnr, start, true)
             sync_comment_folds(bufnr)
             count = count - 1
         elseif at_or_before_content and is_fold_start(lnum) and vim.fn.foldclosed(".") == -1 then

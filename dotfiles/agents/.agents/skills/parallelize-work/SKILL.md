@@ -24,9 +24,9 @@ gate). Without them, do the units one after another.
 ## Throughput
 
 Workers multiply agent work (reading, editing, analysing results). The commands they run share whatever runs them:
-locally, this machine's cores and memory, with a cold build in every worktree; offloaded, TinyCI's four job slots, each
-at most 2 CPU and 8 GiB, with the rest queued. Workers also edit while other workers' commands run. Start at most four
-workers unless the user asks for more.
+locally, this machine's cores and memory, with a cold build in every worktree; offloaded, TinyCI's job slots, with the
+rest queued. Workers also edit while other workers' commands run. Start at most four workers unless the user asks for
+more.
 
 ## 1. Plan
 

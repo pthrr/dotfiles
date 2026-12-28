@@ -65,6 +65,7 @@ in
         sshpass
         rclone
         wireguard-tools
+        gh
       ]
     ++
 
@@ -76,19 +77,11 @@ in
       ]
     ++
 
-      # Build systems
+      # Build helpers
       [
-        scons
-        meson
-        ninja
-        bazelisk
-        bmake
         om4
         bear
-        buck2
         git-repo
-        conan
-        cmake
       ]
     ++
 
@@ -96,8 +89,7 @@ in
       [
         zig
         zls
-        # clangd for the C/C++ LSP, plus clang-format/clang-tidy matching
-        # the .clang-format and .clang-tidy wired up below.
+        # clangd for the C/C++ LSP.
         clang-tools
         rustup
         # Real binary over rustup's proxy of the same name: the proxy recurses
@@ -129,7 +121,6 @@ in
       # Python tooling
       [
         pre-commit
-        ruff
         uv
         ty
         # python3Packages.jupyterlab
@@ -139,21 +130,16 @@ in
     ++
 
       # Go tooling
-      # gotools carries goimports (the on-save formatter wired up in
-      # nvim/init.lua); `go` itself only ships gofmt, which leaves imports alone.
       [
         go
         gopls
-        gotools
         delve
-        golangci-lint
       ]
     ++
 
       # Nix tooling
       [
         nixd
-        nixfmt
       ]
     ++
 
@@ -161,9 +147,7 @@ in
       [
         claude-code
         codex
-        opencode
-        mistral-vibe
-        muse-code
+        antigravity-cli
         # Shared harness hooks lock state with flock.
         util-linux
       ]
@@ -176,7 +160,7 @@ in
       [
         mold
         sccache
-        cargo-sweep
+        cargo-clean-all
         cargo-cache
         gdbgui
         rr
@@ -198,7 +182,6 @@ in
         # pcb2gcode
         # sby
         nextpnrWithGui
-        xyce-parallel
         minicom
         picocom
         tio
@@ -217,7 +200,6 @@ in
       [
         typst
         tinymist
-        typstyle
         pandoc
         poppler-utils
         graphviz
@@ -225,18 +207,10 @@ in
       ]
     ++
 
-      # Formatters & linters
+      # Language servers
       [
         marksman
-        tlafmt
-        yamlfmt
-        yamllint
-        shfmt
-        stylua
         lua-language-server
-        cmake-format
-        prettier
-        biome
       ]
     ++
 
@@ -261,7 +235,6 @@ in
         cuelsp
         cuetools
         mcrl2
-        nuxmv
         z3
         tlaplus
       ]
@@ -280,9 +253,6 @@ in
       # Media/Audio
       [
         drumgizmo
-        x42-avldrums
-        x42-plugins
-        wolf-shaper
         calf
       ]
     ++
@@ -307,5 +277,15 @@ in
         go-task
         wineWow64Packages.waylandFull
         ripes
+      ]
+    ++
+
+      # Not available for arm64
+      lib.optionals stdenv.hostPlatform.isx86_64 [
+        nuxmv
+        wolf-shaper
+        x42-avldrums
+        x42-plugins
+        xyce-parallel
       ];
 }

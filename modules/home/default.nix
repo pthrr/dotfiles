@@ -66,6 +66,19 @@ in
   # certs"); it stays installed by choice. Naming the exact version lets the
   # allowance lapse once nixpkgs ships another one.
   nixpkgs.config.permittedInsecurePackages = [ "qutebrowser-3.7.0" ];
+  # pyotp 2.12 rejects the short OTP secrets in pykeepass 4.2.0's tests, so
+  # qutebrowser's dependency fails to build. nixpkgs master patches the tests
+  # (fix-tests-with-pyotp-2.12.patch, pykeepass PR #438); remove this once
+  # nixpkgs-unstable carries that patch.
+  nixpkgs.overlays = [
+    (final: prev: {
+      pythonPackagesExtensions = prev.pythonPackagesExtensions ++ [
+        (pyfinal: pyprev: {
+          pykeepass = pyprev.pykeepass.overridePythonAttrs { doCheck = false; };
+        })
+      ];
+    })
+  ];
 
   programs.home-manager.enable = true;
 

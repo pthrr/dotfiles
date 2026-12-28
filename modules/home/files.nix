@@ -17,7 +17,6 @@
     ".cmake-format.yaml".source = ../../dotfiles/lang/.cmake-format.yaml;
     ".config/stylua/stylua.toml".source = ../../dotfiles/lang/stylua.toml;
     ".config/biome/biome.json".source = ../../dotfiles/lang/biome.json;
-    ".bazelrc".source = ../../dotfiles/lang/.bazelrc;
     ".prettierrc".source = ../../dotfiles/lang/.prettierrc;
     ".editorconfig".source = ../../dotfiles/lang/.editorconfig;
 

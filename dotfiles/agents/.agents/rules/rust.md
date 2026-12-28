@@ -11,6 +11,24 @@ commands: "cargo rustfmt"
 - Minimize `#[allow(...)]` statements
 - `lib.rs` and `mod.rs` only contain module declarations and `pub use` re-exports
 - Only use `mod.rs`-style for modules
+- A `use` or `mod` statement with an attribute line (`#[...]`) has a blank line before the attribute and after the
+  statement. Statements without an attribute stay together:
+
+    ```rust
+    use core::cmp::Ordering;
+    use core::ops::Add;
+
+    #[cfg(creusot)]
+    #[path = "rational_spec.rs"]
+    mod spec;
+
+    #[cfg(creusot)]
+    use spec::{limited, rounded};
+
+    mod layout;
+    mod mono;
+    ```
+
 - `cargo fmt` formats Rust: `task format` runs it, and `task pre` checks with `cargo fmt --check`, both with the rustfmt
   of the project's pinned toolchain. Never run `rustfmt` on a file directly: it ignores the edition in `Cargo.toml` and
   assumes 2015.

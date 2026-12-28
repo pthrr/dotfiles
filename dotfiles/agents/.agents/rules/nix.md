@@ -1,6 +1,6 @@
 ---
 when: "*.nix */flake.lock"
-commands: "nix nix-build nix-shell nix-instantiate nixos-rebuild nixos-enter home-manager"
+commands: "nix nix-build nix-shell nix-instantiate nixos-rebuild nixos-enter home-manager nixfmt"
 ---
 
 # Nix
@@ -9,6 +9,8 @@ commands: "nix nix-build nix-shell nix-instantiate nixos-rebuild nixos-enter hom
 
 - `pre` may enter `nix develop` and build one component; a full build, or a check of every output, belongs in `ci` or
   `nightly`.
+- nixfmt formats Nix through the flake's `formatter` output: `task format` runs `nix fmt`, and `task pre` checks with
+  `nix fmt -- --check`.
 
 ## Evaluation
 

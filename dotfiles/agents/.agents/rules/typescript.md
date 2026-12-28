@@ -1,5 +1,5 @@
 ---
-when: "*.ts *.tsx *.mts *.cts */package.json */tsconfig.json */biome.json */pnpm-workspace.yaml"
+when: "*.ts *.tsx *.mts *.cts *.js *.jsx *.mjs *.cjs */package.json */tsconfig.json */biome.json */pnpm-workspace.yaml"
 commands: "npm npx pnpm yarn bun tsc tsx ts-node biome"
 ---
 
@@ -62,9 +62,9 @@ TypeScript, is the type check, and `tsconfig.json` enforces what tsx needs:
   only strips types, so they keep to erasable syntax: no `enum`, `namespace` or parameter properties. A script whose
   nearest `package.json` does not say `"type": "module"` is named `.mts`, so Node loads it as an ES module either way.
 - Tests use `node:test` and `node:assert/strict`.
-- Biome formats TypeScript, JavaScript, JSON and YAML with the repository's `biome.json`, in the standard style: 4
-  spaces for code and 2 for JSON and YAML, 120 columns, double quotes, semicolons, trailing commas `all`. `task format`
-  writes with `biome format --write .`, and `task pre` checks with `biome format .`.
+- Biome formats TypeScript and JavaScript with the repository's `biome.json`, in the standard style: 4 spaces, 120
+  columns, double quotes, semicolons, trailing commas `all`. `task format` writes with `biome format --write .`, and
+  `task pre` checks with `biome format .`.
 - Biome lints: `biome lint --error-on-warnings`, or `biome ci --formatter-enabled=false`, so lint checks no formatting.
   Fix a finding rather than silencing it.
 - Every repository commits its own `biome.json`, with the formatter settings above, the 2-space overrides

@@ -99,24 +99,34 @@
         ''
       );
 
-      # Managed home configuration. The git identity is pinned in
-      # modules/home/default.nix, so evaluation is pure and no `--impure` is
-      # required.
-      homeConfigurations."pthrr@x86_64-linux" = home-manager.lib.homeManagerConfiguration {
-        pkgs = nixpkgs.legacyPackages.x86_64-linux;
-        extraSpecialArgs = { inherit inputs; };
-        modules = [
-          ./modules/home
-          # nixbits' `ts` and `tsWithEnv`: the inline TypeScript the
-          # modules run (nixbits/README.md). Built against this
-          # configuration's pkgs, so a module function rather than an inherit.
-          (
-            { pkgs, ... }:
-            {
-              _module.args.nixbitsLib = import ./nixbits { inherit pkgs; };
-            }
-          )
-        ];
-      };
+      # Managed home configuration, one per architecture: `task home` picks the
+      # machine's own. The git identity is pinned in modules/home/default.nix,
+      # so evaluation is pure and no `--impure` is required.
+      homeConfigurations = builtins.listToAttrs (
+        map
+          (system: {
+            name = "pthrr@${system}";
+            value = home-manager.lib.homeManagerConfiguration {
+              pkgs = nixpkgs.legacyPackages.${system};
+              extraSpecialArgs = { inherit inputs; };
+              modules = [
+                ./modules/home
+                # nixbits' `ts` and `tsWithEnv`: the inline TypeScript the
+                # modules run (nixbits/README.md). Built against this
+                # configuration's pkgs, so a module function rather than an inherit.
+                (
+                  { pkgs, ... }:
+                  {
+                    _module.args.nixbitsLib = import ./nixbits { inherit pkgs; };
+                  }
+                )
+              ];
+            };
+          })
+          [
+            "x86_64-linux"
+            "aarch64-linux"
+          ]
+      );
     };
 }
